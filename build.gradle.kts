@@ -1,5 +1,14 @@
-plugins {
-    id("org.jetbrains.kotlin.android") version "2.3.0" apply false
-    id("org.jetbrains.kotlin.jvm") version "2.3.0" apply false
+// Plugins go on the root classpath so the Kotlin plugin can see the Android plugin.
+// The Android plugin is only added where an Android SDK exists, so engine tests run anywhere.
+buildscript {
+    repositories {
+        mavenCentral()
+        google()
+    }
+    dependencies {
+        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.3.0")
+        if (System.getenv("ANDROID_HOME") != null || file("local.properties").exists()) {
+            classpath("com.android.tools.build:gradle:8.13.2")
+        }
+    }
 }
-// The Android Gradle plugin is declared in app/build.gradle.kts, so engine tests run without the Android SDK.
