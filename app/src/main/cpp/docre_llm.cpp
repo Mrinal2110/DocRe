@@ -2,7 +2,13 @@
 // Based on llama.cpp's examples/llama.android (MIT), trimmed to what DocRe needs:
 // no chat history (each question is independent), greedy sampling, optional GBNF grammar.
 #include <jni.h>
+#ifdef __ANDROID__
 #include <android/log.h>
+#else  // desktop build for the accuracy test runner (eval/)
+#include <cstdio>
+enum { ANDROID_LOG_DEBUG = 3, ANDROID_LOG_INFO = 4, ANDROID_LOG_ERROR = 6 };
+#define __android_log_print(prio, tag, ...) ((prio) >= ANDROID_LOG_INFO ? fprintf(stderr, __VA_ARGS__) : 0)
+#endif
 #include <algorithm>
 #include <mutex>
 #include <string>

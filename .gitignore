@@ -7,3 +7,6 @@ local.properties
 .externalNativeBuild/
 captures/
 *.gguf
+eval-out/
+build-native/
+models/
