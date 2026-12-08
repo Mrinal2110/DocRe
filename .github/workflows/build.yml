@@ -1,0 +1,41 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Engine tests
+        run: ./gradlew :engine:test --console=plain
+      - name: Build APK
+        run: ./gradlew :app:assembleRelease --console=plain
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DocRe-apk
+          path: app/build/outputs/apk/release/*.apk
+      - name: Publish as the "dev" test build
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk DocRe.apk
+          gh release delete dev --yes --cleanup-tag || true
+          gh release create dev DocRe.apk --prerelease --target "$GITHUB_SHA" \
+            --title "Latest test build" --notes "Built from commit ${GITHUB_SHA::7}. Install on your phone to test."

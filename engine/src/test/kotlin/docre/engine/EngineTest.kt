@@ -1,0 +1,167 @@
+package docre.engine
+
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+class EngineTest {
+    @get:Rule val tmp = TemporaryFolder()
+
+    private fun resource(name: String): File =
+        File(tmp.root, name).also { f -> javaClass.getResourceAsStream("/$name")!!.use { i -> f.outputStream().use { i.copyTo(it) } } }
+
+    private fun gold(id: String) = javaClass.getResourceAsStream("/gold_inventory.jsonl")!!.bufferedReader().readLines()
+        .map { Json.parseToJsonElement(it).jsonObject }.first { it["id"]!!.jsonPrimitive.content == id }
+
+    @Test fun xlsxParsesBothSheets() {
+        val tables = Parsers.parseXlsx(resource("inventory_synthetic.xlsx"))
+        assertEquals(listOf("Products", "Weekly Sales"), tables.map { it.name })
+        assertEquals(listOf("SKU", "Product", "Category", "Unit Cost", "Unit Price", "Stock On Hand", "Reorder Level"), tables[0].headers)
+        assertEquals(30, tables[0].rows.size)
+        assertEquals(60, tables[1].rows.size)
+    }
+
+    /** If the model writes the right SQL, the stored tables give exactly the gold answers. */
+    @Test fun goldMathsIsExactFromStoredTables() {
+        val db = JdbcDb(File(tmp.root, "t.db").path, false)
+        val info = Tables.write(db, Parsers.parseXlsx(resource("inventory_synthetic.xlsx")))
+        assertEquals(listOf("products", "weekly_sales"), info.map { it.name })
+        fun one(sql: String) = db.query(sql).rows[0][0]
+        fun col(sql: String) = db.query(sql).rows.map { it[0] }
+        assertEquals(30L, one("SELECT COUNT(*) FROM products"))
+        assertEquals("Detergent 1kg", one("SELECT p.product FROM weekly_sales s JOIN products p ON p.sku = s.sku GROUP BY p.product ORDER BY SUM(s.units_sold * p.unit_price) DESC LIMIT 1"))
+        assertEquals(93145.86, Tables.fmt(one("SELECT SUM(s.units_sold * (p.unit_price - p.unit_cost)) FROM weekly_sales s JOIN products p ON p.sku = s.sku")).toDouble(), 0.001)
+        assertEquals(listOf("Detergent 1kg", "Ghee 500ml", "Oat Cookies 300g"), col("SELECT product FROM products WHERE stock_on_hand <= reorder_level ORDER BY product"))
+        assertEquals(emptyList<Any?>(), col("SELECT product FROM products WHERE stock_on_hand = 0"))
+        assertEquals(102L, one("SELECT SUM(units_sold) FROM weekly_sales s JOIN products p ON p.sku = s.sku WHERE p.category = 'dairy' AND s.week = 'week 49'"))
+        assertEquals("158.91", Tables.fmt(one("SELECT AVG(unit_price) FROM products WHERE category = 'Beverages'")))
+        assertEquals("31.8", Tables.fmt(one("SELECT ROUND((unit_price - unit_cost) / unit_price * 100, 1) FROM products WHERE product = 'Paneer 200g'")))
+        assertEquals(105L, one("SELECT stock_on_hand FROM products WHERE product = 'paneer 200g'"))
+        val schema = Tables.describe(db, info)
+        assertTrue(schema, schema.contains("JOIN: products and weekly_sales share column sku"))
+        assertTrue(schema, schema.contains("values: 'Beverages', 'Snacks', 'Dairy', 'Household', 'Personal Care'"))
+    }
+
+    private fun library(llm: Llm) = Library(File(tmp.root, "lib"), jdbcFactory, { llm })
+
+    @Test fun tableQuestionEndToEnd() {
+        val llm = FakeLlm { _, user ->
+            when {
+                "total profit" in user -> """{"answerable": true, "sql": "SELECT ROUND(SUM(s.units_sold * (p.unit_price - p.unit_cost)), 2) AS total_profit FROM weekly_sales s JOIN products p ON p.sku = s.sku", "assumption": "Profit = units sold x (unit price - unit cost), both weeks"}"""
+                "supplier" in user -> """{"answerable": false}"""
+                else -> """{"status": "not_found", "answer": "", "sources": []}"""
+            }
+        }
+        val lib = library(llm)
+        val f = resource("inventory_synthetic.xlsx")
+        lib.ingest(lib.add(f), f)
+        val profit = lib.ask(gold("inv-03")["question"]!!.jsonPrimitive.content).single()
+        assertEquals(Status.FOUND, profit.status)
+        assertEquals("Total profit: 93145.86", profit.answer)
+        assertTrue(profit.howWorkedOut!!.contains("Assumption: Profit"))
+        val supplier = lib.ask(gold("inv-09")["question"]!!.jsonPrimitive.content).single()
+        assertEquals(Status.NOT_FOUND, supplier.status)
+    }
+
+    @Test fun badSqlFallsBackAndWritesAreBlocked() {
+        assertNull(TableAnswerer.validate("DROP TABLE products"))
+        assertNull(TableAnswerer.validate("SELECT 1; DELETE FROM products"))
+        assertNull(TableAnswerer.validate("WITH x AS (SELECT 1) INSERT INTO products VALUES (1)"))
+        assertEquals("SELECT 1", TableAnswerer.validate(" SELECT 1; "))
+        val path = File(tmp.root, "ro.db").path
+        JdbcDb(path, false).apply { exec("CREATE TABLE t (a)"); close() }
+        val ro = JdbcDb(path, true)
+        assertTrue(runCatching { ro.exec("INSERT INTO t VALUES (1)") }.isFailure)
+    }
+
+    @Test fun textAnswerGetsVerbatimQuotesAndLabels() {
+        val text = """
+            Rama was the eldest son of King Dasharatha of Ayodhya and Queen Kausalya.
+
+            The exile of Rama lasted fourteen years, spent in the forest of Dandaka.
+
+            Bharata was the son of Kaikeyi.
+        """.trimIndent()
+        val f = File(tmp.root, "story.txt").apply { writeText(text) }
+        val llm = FakeLlm { _, user ->
+            when {
+                "How long" in user -> """{"status": "found", "answer": "Fourteen years.", "sources": [1]}"""
+                "Who is Rama" in user -> """{"status": "found", "answer": "Rama was the eldest son of King Dasharatha and Queen Kausalya.", "sources": [1]}"""
+                "palace" in user -> """{"status": "found", "answer": "The palace had 4000 rooms and golden towers built by Vishwakarma.", "sources": [1]}"""
+                else -> """{"status": "found", "answer": "It was 16 years long.", "sources": [1]}"""
+            }
+        }
+        val lib = library(llm)
+        lib.ingest(lib.add(f), f)
+
+        val exile = lib.ask("How long was the exile?").single()
+        assertEquals(Status.FOUND, exile.status)
+        assertTrue(exile.quotes.any { text.contains(it.text) && it.text.contains("fourteen years") })
+
+        val rama = lib.ask("Who is Rama?").single()
+        assertEquals(Status.FOUND, rama.status)
+        assertEquals("Paragraph 1", rama.quotes.first().location.substringBefore(" to"))
+
+        // Made-up number: the passages never say 16.
+        val wrong = lib.ask("What was the duration of the exile?").single()
+        assertEquals(Status.PARTLY, wrong.status)
+        assertTrue(wrong.missing!!.contains("16"))
+
+        // Unsupported answer is withheld, not shown.
+        val palace = lib.ask("Describe Rama's palace in Ayodhya").single()
+        assertEquals(Status.NOT_FOUND, palace.status)
+        assertEquals("", palace.answer)
+    }
+
+    @Test fun nothingMatchesMeansNotFoundWithoutCallingTheModel() {
+        val f = File(tmp.root, "a.txt").apply { writeText("Apples are red.") }
+        val llm = FakeLlm { _, _ -> error("model should not be called") }
+        val lib = library(llm)
+        lib.ingest(lib.add(f), f)
+        assertEquals(Status.NOT_FOUND, lib.ask("Who won the cricket world cup?").single().status)
+    }
+
+    @Test fun twoDocumentsGiveTwoSeparateCards() {
+        val a = File(tmp.root, "a.txt").apply { writeText("The warranty period is 12 months from purchase.") }
+        val b = File(tmp.root, "b.txt").apply { writeText("Our warranty period is 24 months for all devices.") }
+        val llm = FakeLlm { _, user ->
+            val n = if ("12 months" in user) "12 months" else "24 months"
+            """{"status": "found", "answer": "The warranty period is $n.", "sources": [1]}"""
+        }
+        val lib = library(llm)
+        lib.ingest(lib.add(a), a); lib.ingest(lib.add(b), b)
+        val cards = lib.ask("What is the warranty period?")
+        assertEquals(listOf("a.txt", "b.txt"), cards.map { it.docName }.sorted())
+        assertTrue(cards.all { it.status == Status.FOUND })
+    }
+
+    @Test fun csvAndDocxParse() {
+        val csv = Parsers.parseCsv("Name,Note\n\"Smith, J\",\"said \"\"hi\"\"\"\nLee,ok\n", "people")
+        assertEquals(listOf("Name", "Note"), csv.headers)
+        assertEquals(listOf("Smith, J", "said \"hi\""), csv.rows[0])
+
+        val docx = File(tmp.root, "d.docx")
+        ZipOutputStream(docx.outputStream()).use { z ->
+            z.putNextEntry(ZipEntry("word/document.xml"))
+            z.write("""<?xml version="1.0"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>
+                <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Leave Policy</w:t></w:r></w:p>
+                <w:p><w:r><w:t xml:space="preserve">Employees get </w:t></w:r><w:r><w:t>20 days.</w:t></w:r></w:p>
+                <w:tbl><w:tr><w:tc><w:p><w:r><w:t>Grade</w:t></w:r></w:p></w:tc><w:tc><w:p><w:r><w:t>Days</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+                </w:body></w:document>""".toByteArray())
+            z.closeEntry()
+        }
+        val d = Parsers.parseDocx(docx)
+        assertEquals("Employees get 20 days.", d.blocks[1].text)
+        assertEquals("Section \"Leave Policy\", paragraph 2", d.blocks[1].location)
+        assertEquals("Grade | Days", d.blocks[2].text)
+    }
+}

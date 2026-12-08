@@ -1,0 +1,142 @@
+package docre.engine
+
+import java.io.File
+
+data class DocInfo(val id: Long, val name: String, val status: String, val error: String?, val hasTables: Boolean)
+
+/**
+ * The document library: ingest files, then answer questions with one answer card per document.
+ * All state lives in [dir]: library.db (documents + text chunks) and tables/doc_N.db (typed tables).
+ */
+class Library(
+    private val dir: File,
+    private val dbs: DbFactory,
+    private val llm: () -> Llm,
+    private val pdf: PdfReader? = null,
+) {
+    companion object {
+        const val MAX_DOCS = 20
+        const val READY = "ready"
+        const val INGESTING = "ingesting"
+        const val FAILED = "failed"
+        private val MATHS = Regex("\\b(total|sum|average|mean|count|how many|how much|highest|lowest|most|least|max|maximum|min|minimum|profit|revenue|sales|sold|compare|percent|percentage|margin|stock|price|cost|rank|top)\\b", RegexOption.IGNORE_CASE)
+    }
+
+    private val db: Db
+    @Volatile private var index: Bm25 = Bm25(emptyList())
+
+    init {
+        dir.mkdirs(); File(dir, "tables").mkdirs()
+        db = dbs.open(File(dir, "library.db").path, readOnly = false)
+        db.exec("CREATE TABLE IF NOT EXISTS docs (id INTEGER PRIMARY KEY, name TEXT, path TEXT, status TEXT, error TEXT, has_tables INTEGER DEFAULT 0, added INTEGER)")
+        db.exec("CREATE TABLE IF NOT EXISTS chunks (id INTEGER PRIMARY KEY, doc_id INTEGER, ord INTEGER, text TEXT, location TEXT)")
+        reindex()
+    }
+
+    fun documents(): List<DocInfo> = db.query("SELECT id, name, status, error, has_tables FROM docs ORDER BY id").rows.map {
+        DocInfo(it[0] as Long, it[1] as String, it[2] as String, it[3] as String?, (it[4] as Long) == 1L)
+    }
+
+    /** Documents left half-ingested (app killed mid-way) are restarted by calling [ingest] again. */
+    fun unfinished(): List<Pair<Long, File>> =
+        db.query("SELECT id, path FROM docs WHERE status = ?", listOf(INGESTING)).rows.map { it[0] as Long to File(it[1] as String) }
+
+    /** Registers a file (already copied into app storage) and returns its id. Call [ingest] next. */
+    fun add(file: File, displayName: String = file.name): Long {
+        require(documents().size < MAX_DOCS) { "The library holds up to $MAX_DOCS documents. Remove one first." }
+        require(file.extension.lowercase() in Parsers.supported) { "This file type is not supported yet: .${file.extension}" }
+        db.exec("INSERT INTO docs (name, path, status, added) VALUES (?, ?, ?, ?)", listOf(displayName, file.path, INGESTING, System.currentTimeMillis()))
+        return db.query("SELECT last_insert_rowid()").rows[0][0] as Long
+    }
+
+    /** Slow, one-off work per document: parse, chunk, store tables. Safe to re-run after a crash. */
+    fun ingest(id: Long, file: File, progress: (String) -> Unit = {}) {
+        try {
+            progress("Reading the file")
+            val parsed = Parsers.parse(file, pdf)
+            progress("Storing tables")
+            val tablesFile = File(dir, "tables/doc_$id.db"); tablesFile.delete()
+            val rowBlocks = mutableListOf<TextBlock>()
+            if (parsed.tables.isNotEmpty()) {
+                val tdb = dbs.open(tablesFile.path, readOnly = false)
+                try { tdb.transaction { Tables.write(tdb, parsed.tables) } } finally { tdb.close() }
+                // Rows also become searchable text, so lookups like "price of X" work via search too.
+                for (t in parsed.tables) t.rows.forEachIndexed { i, r ->
+                    rowBlocks += TextBlock(t.headers.zip(r).filter { it.second.isNotBlank() }.joinToString("; ") { "${it.first}: ${it.second}" },
+                        "Sheet \"${t.name}\", row ${i + 2}")
+                }
+            }
+            progress("Splitting text")
+            val chunks = Chunker.chunk(parsed.blocks) + rowBlocks
+            if (chunks.isEmpty()) throw IllegalArgumentException("No text could be read from this file. Scanned documents are not supported yet.")
+            db.transaction {
+                db.exec("DELETE FROM chunks WHERE doc_id = ?", listOf(id))
+                chunks.forEachIndexed { i, c -> db.exec("INSERT INTO chunks (doc_id, ord, text, location) VALUES (?,?,?,?)", listOf(id, i, c.text, c.location)) }
+                db.exec("UPDATE docs SET status = ?, error = NULL, has_tables = ? WHERE id = ?", listOf(READY, if (parsed.tables.isNotEmpty()) 1 else 0, id))
+            }
+            progress("Building the search index")
+            reindex()
+        } catch (e: Exception) {
+            db.exec("UPDATE docs SET status = ?, error = ? WHERE id = ?", listOf(FAILED, e.message ?: e.toString(), id))
+            throw e
+        }
+    }
+
+    fun remove(id: Long) {
+        val path = db.query("SELECT path FROM docs WHERE id = ?", listOf(id)).rows.firstOrNull()?.get(0) as String?
+        db.transaction {
+            db.exec("DELETE FROM chunks WHERE doc_id = ?", listOf(id))
+            db.exec("DELETE FROM docs WHERE id = ?", listOf(id))
+        }
+        File(dir, "tables/doc_$id.db").delete()
+        path?.let { File(it).delete() }
+        reindex()
+    }
+
+    private fun reindex() {
+        val rows = db.query("SELECT c.id, c.doc_id, c.text, c.location FROM chunks c JOIN docs d ON d.id = c.doc_id WHERE d.status = ? ORDER BY c.doc_id, c.ord", listOf(READY)).rows
+        index = Bm25(rows.map { Chunk(it[0] as Long, it[1] as Long, it[2] as String, it[3] as String) })
+    }
+
+    /**
+     * Answers [question] with one card per document that has an answer. Documents are never
+     * compared or merged. [previous] is the last question and answer, for follow-ups like "and it?".
+     */
+    fun ask(question: String, previous: Pair<String, String>? = null): List<AnswerCard> {
+        val docs = documents().filter { it.status == READY }
+        if (docs.isEmpty()) return listOf(AnswerCard("Your documents", Status.NOT_FOUND, "", missing = "Add a document first."))
+        val previous = previous?.takeIf { isFollowUp(question) }
+        val prevText = previous?.let { "Q: ${it.first} A: ${it.second.take(300)}" }
+        val searchText = if (previous != null && Text.terms(question).size < 6) "$question ${previous.first}" else question
+
+        val hits = index.search(searchText, limit = 60)
+        val bestByDoc = hits.groupBy { it.chunk.docId }.mapValues { (_, h) -> h.maxOf { it.score } }
+        val top = bestByDoc.values.maxOrNull() ?: 0.0
+        val candidates = linkedSetOf<Long>()
+        bestByDoc.entries.sortedByDescending { it.value }.filter { it.value >= 0.6 * top }.take(3).forEach { candidates += it.key }
+        if (MATHS.containsMatchIn(question) || hits.isEmpty()) docs.filter { it.hasTables }.take(3).forEach { candidates += it.id }
+        if (candidates.isEmpty()) return listOf(AnswerCard("Your documents", Status.NOT_FOUND, "", missing = "None of your documents mention this."))
+
+        val model = llm()
+        val cards = candidates.mapNotNull { id -> docs.find { it.id == id } }.map { doc ->
+            val docHits = hits.filter { it.chunk.docId == doc.id }.take(5).map { it.chunk }
+            val tableCard = if (doc.hasTables) answerFromTables(model, doc, question, prevText) else null
+            tableCard ?: TextAnswerer(model).answer(doc.name, question, docHits, prevText)
+        }
+        val answered = cards.filter { it.status != Status.NOT_FOUND }
+        return answered.ifEmpty { listOf(cards.first().copy(docName = if (cards.size == 1) cards[0].docName else "Your documents")) }
+    }
+
+    /** "And how much stock of it is left?" refers back; "Who is Rama?" does not. */
+    fun isFollowUp(q: String): Boolean =
+        Regex("^\\s*(and|also|what about|how about)\\b|\\b(it|its|they|them|their|that|this|those|these|he|she|his|her|him)\\b", RegexOption.IGNORE_CASE).containsMatchIn(q)
+
+    private fun answerFromTables(model: Llm, doc: DocInfo, question: String, prev: String?): AnswerCard? {
+        val tdb = dbs.open(File(dir, "tables/doc_${doc.id}.db").path, readOnly = true)
+        return try {
+            TableAnswerer(model).answer(doc.name, question, tdb, Tables.read(tdb), prev)
+        } finally { tdb.close() }
+    }
+
+    fun close() = db.close()
+}

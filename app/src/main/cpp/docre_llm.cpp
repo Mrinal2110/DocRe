@@ -1,0 +1,144 @@
+// JNI bridge: load a GGUF model once, then run one prompt -> one reply at a time.
+// Based on llama.cpp's examples/llama.android (MIT), trimmed to what DocRe needs:
+// no chat history (each question is independent), greedy sampling, optional GBNF grammar.
+#include <jni.h>
+#include <android/log.h>
+#include <algorithm>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "chat.h"
+#include "common.h"
+#include "llama.h"
+#include "sampling.h"
+
+#define TAG "docre-llm"
+#define LOGI(...) __android_log_print(ANDROID_LOG_INFO, TAG, __VA_ARGS__)
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, TAG, __VA_ARGS__)
+
+static std::mutex g_lock;
+static llama_model *g_model = nullptr;
+static llama_context *g_ctx = nullptr;
+static common_chat_templates_ptr g_tmpl;
+static constexpr int BATCH = 512;
+
+static void log_cb(ggml_log_level level, const char *text, void *) {
+    __android_log_print(level == GGML_LOG_LEVEL_ERROR ? ANDROID_LOG_ERROR : ANDROID_LOG_DEBUG, TAG, "%s", text);
+}
+
+static std::string str(JNIEnv *env, jstring s) {
+    if (!s) return "";
+    const char *c = env->GetStringUTFChars(s, nullptr);
+    std::string out(c);
+    env->ReleaseStringUTFChars(s, c);
+    return out;
+}
+
+// NewStringUTF wants "modified UTF-8"; build the Java string from real UTF-8 bytes instead.
+static jstring jstr(JNIEnv *env, const std::string &s) {
+    jbyteArray bytes = env->NewByteArray((jsize) s.size());
+    env->SetByteArrayRegion(bytes, 0, (jsize) s.size(), (const jbyte *) s.data());
+    jclass cls = env->FindClass("java/lang/String");
+    jmethodID ctor = env->GetMethodID(cls, "<init>", "([BLjava/lang/String;)V");
+    return (jstring) env->NewObject(cls, ctor, bytes, env->NewStringUTF("UTF-8"));
+}
+
+static void free_all() {
+    g_tmpl.reset();
+    if (g_ctx) { llama_free(g_ctx); g_ctx = nullptr; }
+    if (g_model) { llama_model_free(g_model); g_model = nullptr; }
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_docre_app_LlamaLlm_nativeInit(JNIEnv *env, jclass, jstring libDir) {
+    llama_log_set(log_cb, nullptr);
+    ggml_backend_load_all_from_path(str(env, libDir).c_str());
+    llama_backend_init();
+}
+
+// Returns null on success, or an error message.
+extern "C" JNIEXPORT jstring JNICALL
+Java_docre_app_LlamaLlm_nativeLoad(JNIEnv *env, jclass, jstring path, jint nCtx, jint nThreads) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    free_all();
+    g_model = llama_model_load_from_file(str(env, path).c_str(), llama_model_default_params());
+    if (!g_model) return env->NewStringUTF("Could not load the model file.");
+    llama_context_params cp = llama_context_default_params();
+    cp.n_ctx = nCtx;
+    cp.n_batch = BATCH;
+    cp.n_ubatch = BATCH;
+    cp.n_threads = nThreads;
+    cp.n_threads_batch = nThreads;
+    g_ctx = llama_init_from_model(g_model, cp);
+    if (!g_ctx) { free_all(); return env->NewStringUTF("Not enough memory to start the model."); }
+    g_tmpl = common_chat_templates_init(g_model, "");
+    LOGI("model loaded, n_ctx=%d threads=%d", nCtx, nThreads);
+    return nullptr;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_docre_app_LlamaLlm_nativeComplete(JNIEnv *env, jclass, jstring jsystem, jstring juser, jstring jgrammar, jint maxTokens) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    if (!g_ctx) return jstr(env, "ERROR: model not loaded");
+
+    common_chat_templates_inputs in;
+    common_chat_msg sys; sys.role = "system"; sys.content = str(env, jsystem);
+    common_chat_msg usr; usr.role = "user"; usr.content = str(env, juser);
+    in.messages = {sys, usr};
+    in.add_generation_prompt = true;
+    in.use_jinja = true;
+    in.enable_thinking = false;  // Qwen3.5: answer directly, no hidden reasoning text
+    std::string prompt;
+    try {
+        prompt = common_chat_templates_apply(g_tmpl.get(), in).prompt.str();
+    } catch (const std::exception &e) {
+        LOGE("chat template failed: %s", e.what());
+        return jstr(env, std::string("ERROR: chat template failed: ") + e.what());
+    }
+
+    std::vector<llama_token> tokens = common_tokenize(g_ctx, prompt, true, true);
+    const int n_ctx = (int) llama_n_ctx(g_ctx);
+    if ((int) tokens.size() + maxTokens > n_ctx) {
+        LOGE("prompt too long: %d tokens", (int) tokens.size());
+        return jstr(env, "ERROR: prompt too long");
+    }
+
+    llama_memory_clear(llama_get_memory(g_ctx), true);
+    common_batch batch(g_ctx);
+    for (int i = 0; i < (int) tokens.size(); i += BATCH) {
+        const int n = std::min(BATCH, (int) tokens.size() - i);
+        batch.clear();
+        for (int j = 0; j < n; j++) batch.add(tokens[i + j], i + j, 0, i + j == (int) tokens.size() - 1);
+        if (llama_process(g_ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get()) != 0) return jstr(env, "ERROR: decode failed");
+    }
+
+    common_params_sampling sp;
+    sp.temp = 0.0f;  // greedy: same question, same answer
+    const std::string grammar = str(env, jgrammar);
+    if (!grammar.empty()) sp.grammar = common_grammar(COMMON_GRAMMAR_TYPE_USER, grammar);
+    common_sampler *smpl = nullptr;
+    try { smpl = common_sampler_init(g_model, sp); } catch (const std::exception &e) { LOGE("sampler: %s", e.what()); }
+    if (!smpl) return jstr(env, "ERROR: bad grammar");
+
+    const llama_vocab *vocab = llama_model_get_vocab(g_model);
+    std::string out;
+    int pos = (int) tokens.size();
+    for (int n = 0; n < maxTokens; n++) {
+        const llama_token tok = common_sampler_sample(smpl, g_ctx, -1);
+        common_sampler_accept(smpl, tok, true);
+        if (llama_vocab_is_eog(vocab, tok)) break;
+        out += common_token_to_piece(g_ctx, tok);
+        batch.clear();
+        batch.add(tok, pos++, 0, true);
+        if (llama_process(g_ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get()) != 0) break;
+    }
+    common_sampler_free(smpl);
+    return jstr(env, out);
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_docre_app_LlamaLlm_nativeUnload(JNIEnv *, jclass) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    free_all();
+}
