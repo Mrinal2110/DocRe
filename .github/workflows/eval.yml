@@ -56,7 +56,7 @@ jobs:
           find build-native -name "libdocre_llm.so"
       - name: Run gold questions
         run: |
-          ./gradlew :eval:installDist --console=plain -q
+          env -u ANDROID_HOME ./gradlew :eval:installDist --console=plain -q  # engine only, no Android SDK needed
           eval/build/install/eval/bin/eval "$PWD/$(find build-native -name libdocre_llm.so | head -1)" \
             "$PWD/models/${{ matrix.name }}.gguf" ${{ matrix.name }} eval/data eval-out 2> eval-stderr.log
       - uses: actions/upload-artifact@v4
