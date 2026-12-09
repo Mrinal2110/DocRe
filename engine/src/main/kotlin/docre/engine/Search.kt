@@ -125,3 +125,44 @@ class Bm25(private val chunks: List<Chunk>, private val k1: Double = 1.2, privat
         return hits.sortedByDescending { it.score }.take(limit)
     }
 }
+
+/**
+ * Keyword search (BM25) plus meaning search (vectors), merged by reciprocal rank fusion.
+ * Keywords catch exact names and numbers; vectors catch paraphrases ("how long" vs "fourteen years").
+ */
+class HybridIndex(private val chunks: List<Chunk>, private val vectors: List<FloatArray?>) {
+    private val bm25 = Bm25(chunks)
+    val hasVectors = vectors.any { it != null }
+
+    fun search(query: String, queryVector: FloatArray?, limit: Int = 60): List<Bm25.Hit> {
+        val keyword = bm25.search(query, limit)
+        if (queryVector == null || !hasVectors) return keyword
+        val meaning = chunks.indices.mapNotNull { i -> vectors[i]?.let { i to dot(it, queryVector) } }
+            .sortedByDescending { it.second }.take(limit)
+        // With no keyword match at all, only trust clearly similar passages.
+        val meaningUsed = if (keyword.isEmpty()) meaning.filter { it.second >= MIN_SIMILARITY } else meaning
+        val fused = HashMap<Long, Double>()
+        keyword.forEachIndexed { r, h -> fused[h.chunk.id] = (fused[h.chunk.id] ?: 0.0) + 1.0 / (60 + r + 1) }
+        meaningUsed.forEachIndexed { r, (i, _) -> fused[chunks[i].id] = (fused[chunks[i].id] ?: 0.0) + 1.0 / (60 + r + 1) }
+        val byId = chunks.associateBy { it.id }
+        return fused.entries.sortedByDescending { it.value }.take(limit).map { Bm25.Hit(byId.getValue(it.key), it.value) }
+    }
+
+    companion object {
+        const val MIN_SIMILARITY = 0.6
+
+        fun dot(a: FloatArray, b: FloatArray): Double {
+            var s = 0.0
+            for (i in 0 until minOf(a.size, b.size)) s += a[i] * b[i]
+            return s
+        }
+
+        fun toBytes(v: FloatArray): ByteArray =
+            java.nio.ByteBuffer.allocate(v.size * 4).order(java.nio.ByteOrder.LITTLE_ENDIAN).apply { v.forEach { putFloat(it) } }.array()
+
+        fun fromBytes(b: ByteArray): FloatArray {
+            val buf = java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            return FloatArray(b.size / 4) { buf.getFloat() }
+        }
+    }
+}

@@ -22,6 +22,13 @@ object Models {
         ),
     )
 
+    /** Small search model (MIT licence), always downloaded with the answer model. */
+    val search = ModelChoice(
+        "bge-small", "Search model (bge-small, 37 MB)", "Finds passages by meaning.",
+        "https://huggingface.co/ggml-org/bge-small-en-v1.5-Q8_0-GGUF/resolve/main/bge-small-en-v1.5-q8_0.gguf",
+        "bge-small-en-v1.5-q8_0.gguf", 36_685_152,
+    )
+
     fun dir(ctx: Context) = File(ctx.getExternalFilesDir(null), "models").apply { mkdirs() }
     fun file(ctx: Context, m: ModelChoice) = File(dir(ctx), m.fileName)
     fun isReady(ctx: Context, m: ModelChoice) = file(ctx, m).length() == m.bytes

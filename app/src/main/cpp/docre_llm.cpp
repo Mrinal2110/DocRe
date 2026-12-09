@@ -148,3 +148,51 @@ Java_docre_app_LlamaLlm_nativeUnload(JNIEnv *, jclass) {
     std::lock_guard<std::mutex> lock(g_lock);
     free_all();
 }
+
+// ---------------- Embeddings (meaning-based search) ----------------
+// A second, small model (bge-small) turns text into a vector. Separate lock: it can run
+// during ingest while no answer is being generated.
+
+static std::mutex e_lock;
+static llama_model *e_model = nullptr;
+static llama_context *e_ctx = nullptr;
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_docre_app_LlamaLlm_nativeEmbedLoad(JNIEnv *env, jclass, jstring path, jint nThreads) {
+    std::lock_guard<std::mutex> lock(e_lock);
+    if (e_ctx) { llama_free(e_ctx); e_ctx = nullptr; }
+    if (e_model) { llama_model_free(e_model); e_model = nullptr; }
+    e_model = llama_model_load_from_file(str(env, path).c_str(), llama_model_default_params());
+    if (!e_model) return env->NewStringUTF("Could not load the search model file.");
+    llama_context_params cp = llama_context_default_params();
+    cp.embeddings = true;
+    cp.n_ctx = 512;
+    cp.n_batch = 512;
+    cp.n_ubatch = 512;
+    cp.n_threads = nThreads;
+    cp.n_threads_batch = nThreads;
+    e_ctx = llama_init_from_model(e_model, cp);
+    if (!e_ctx) return env->NewStringUTF("Not enough memory for the search model.");
+    return nullptr;
+}
+
+// Returns a normalised vector, or null on failure. Text longer than 512 tokens is cut.
+extern "C" JNIEXPORT jfloatArray JNICALL
+Java_docre_app_LlamaLlm_nativeEmbed(JNIEnv *env, jclass, jstring jtext) {
+    std::lock_guard<std::mutex> lock(e_lock);
+    if (!e_ctx) return nullptr;
+    std::vector<llama_token> tokens = common_tokenize(e_ctx, str(env, jtext), true, false);
+    if (tokens.size() > 512) tokens.resize(512);
+    llama_memory_clear(llama_get_memory(e_ctx), true);
+    common_batch batch(e_ctx);
+    for (int i = 0; i < (int) tokens.size(); i++) batch.add(tokens[i], i, 0, true);
+    if (llama_process(e_ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get()) < 0) return nullptr;
+    const float *embd = llama_get_embeddings_seq(e_ctx, 0);
+    if (!embd) return nullptr;
+    const int n = llama_model_n_embd_out(e_model);
+    std::vector<float> out(n);
+    common_embd_normalize(embd, out.data(), n, 2);
+    jfloatArray arr = env->NewFloatArray(n);
+    env->SetFloatArrayRegion(arr, 0, n, out.data());
+    return arr;
+}

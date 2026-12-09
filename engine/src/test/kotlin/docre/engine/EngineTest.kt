@@ -108,10 +108,10 @@ class EngineTest {
         val f = File(tmp.root, "story.txt").apply { writeText(text) }
         val llm = FakeLlm { _, user ->
             when {
-                "How long" in user -> """{"status": "found", "answer": "Fourteen years.", "sources": [1]}"""
-                "Who is Rama" in user -> """{"status": "found", "answer": "Rama was the eldest son of King Dasharatha and Queen Kausalya.", "sources": [1]}"""
-                "palace" in user -> """{"status": "found", "answer": "The palace had 4000 rooms and golden towers built by Vishwakarma.", "sources": [1]}"""
-                else -> """{"status": "found", "answer": "It was 16 years long.", "sources": [1]}"""
+                "How long" in user -> """{"quotes": [{"passage": 1, "text": "The exile of Rama lasted fourteen years, spent in the forest of Dandaka."}], "status": "found", "answer": "The exile lasted fourteen years."}"""
+                "Who is Rama" in user -> """{"quotes": [{"passage": 1, "text": "Rama was the eldest son of King Dasharatha of Ayodhya and Queen Kausalya"}], "status": "found", "answer": "Rama was the eldest son of King Dasharatha and Queen Kausalya."}"""
+                "palace" in user -> """{"quotes": [{"passage": 1, "text": "The palace had 4000 rooms and golden towers."}], "status": "found", "answer": "The palace had 4000 rooms and golden towers built by Vishwakarma."}"""
+                else -> """{"quotes": [{"passage": 1, "text": "The exile of Rama lasted fourteen years"}], "status": "found", "answer": "It was 16 years long."}"""
             }
         }
         val lib = library(llm)
@@ -119,18 +119,18 @@ class EngineTest {
 
         val exile = lib.ask("How long was the exile?").single()
         assertEquals(Status.FOUND, exile.status)
-        assertTrue(exile.quotes.any { text.contains(it.text) && it.text.contains("fourteen years") })
+        assertTrue(exile.quotes.toString(), exile.quotes.any { text.contains(it.text) && it.text.contains("fourteen years") })
 
         val rama = lib.ask("Who is Rama?").single()
         assertEquals(Status.FOUND, rama.status)
         assertEquals("Paragraph 1", rama.quotes.first().location.substringBefore(" to"))
 
-        // Made-up number: the passages never say 16.
+        // Made-up number: the quotes never say 16, so the answer is withheld.
         val wrong = lib.ask("What was the duration of the exile?").single()
-        assertEquals(Status.PARTLY, wrong.status)
+        assertEquals(Status.NOT_FOUND, wrong.status)
         assertTrue(wrong.missing!!.contains("16"))
 
-        // Unsupported answer is withheld, not shown.
+        // A quote that is not in the document is rejected, so the answer is withheld.
         val palace = lib.ask("Describe Rama's palace in Ayodhya").single()
         assertEquals(Status.NOT_FOUND, palace.status)
         assertEquals("", palace.answer)
@@ -148,8 +148,9 @@ class EngineTest {
         val a = File(tmp.root, "a.txt").apply { writeText("The warranty period is 12 months from purchase.") }
         val b = File(tmp.root, "b.txt").apply { writeText("Our warranty period is 24 months for all devices.") }
         val llm = FakeLlm { _, user ->
+            val q = if ("12 months" in user) "The warranty period is 12 months from purchase." else "Our warranty period is 24 months for all devices."
             val n = if ("12 months" in user) "12 months" else "24 months"
-            """{"status": "found", "answer": "The warranty period is $n.", "sources": [1]}"""
+            """{"quotes": [{"passage": 1, "text": "$q"}], "status": "found", "answer": "The warranty period is $n."}"""
         }
         val lib = library(llm)
         lib.ingest(lib.add(a), a); lib.ingest(lib.add(b), b)

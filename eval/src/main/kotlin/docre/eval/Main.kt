@@ -20,7 +20,7 @@ import java.io.File
 
 /**
  * Runs the gold questions through the real engine and the real model, and writes results.
- * Usage: eval LIB_FILE MODEL_FILE MODEL_NAME DATA_DIR OUT_DIR
+ * Usage: eval LIB_FILE MODEL_FILE MODEL_NAME DATA_DIR OUT_DIR [EMBEDDING_MODEL_FILE]
  * DATA_DIR holds inventory_synthetic.xlsx, gold_inventory.jsonl, gold_ramayana.jsonl, ramayana_vol*.txt
  */
 fun main(args: Array<String>) {
@@ -28,12 +28,13 @@ fun main(args: Array<String>) {
     val data = File(dataDir); val out = File(outDir).apply { mkdirs() }
     val threads = Runtime.getRuntime().availableProcessors()
     LlamaLlm.load(lib, model, threads)
+    val embedder = args.getOrNull(5)?.let { LlamaLlm.embedder(it, threads) }
     val rec = Recorder(LlamaLlm)
     val results = mutableListOf<JsonObject>()
 
     fun run(set: String, docs: List<File>, gold: File) {
         val work = File(out, "lib-$set").apply { deleteRecursively() }
-        val library = Library(work, DbFactory { p, ro -> JdbcDb(p, ro) }, { rec })
+        val library = Library(work, DbFactory { p, ro -> JdbcDb(p, ro) }, { rec }, PdfBoxDesktop, embedder?.let { e -> { e } })
         for (d in docs) library.ingest(library.add(d), d)
         var previous: Pair<String, String>? = null
         var verbose = 2
@@ -46,7 +47,11 @@ fun main(args: Array<String>) {
                 listOf(AnswerCard("ERROR", Status.NOT_FOUND, "", missing = e.toString()))
             }
             val secs = (System.currentTimeMillis() - t0) / 1000.0
-            val verdict = if (set == "inventory") scoreInventory(g, cards) else "review"
+            val verdict = when {
+                set == "inventory" -> scoreInventory(g, cards)
+                g["must"] != null -> scoreText(g, cards)
+                else -> "review"
+            }
             previous = q to cards.joinToString(" / ") { it.answer }
             val r = JsonObject(mapOf(
                 "set" to JsonPrimitive(set), "id" to g["id"]!!, "question" to JsonPrimitive(q),
@@ -69,14 +74,17 @@ fun main(args: Array<String>) {
         }
     }
 
-    run("inventory", listOf(File(data, "inventory_synthetic.xlsx")), File(data, "gold_inventory.jsonl"))
+    val sets = (System.getenv("EVAL_SETS") ?: "inventory,ramayana,testpdf").split(",")
+    if ("inventory" in sets) run("inventory", listOf(File(data, "inventory_synthetic.xlsx")), File(data, "gold_inventory.jsonl"))
+    if ("testpdf" in sets) run("testpdf", listOf(File(data, "testpdf_onepiece_cow.pdf")), File(data, "gold_testpdf.jsonl"))
     val ram = data.listFiles { f -> f.name.startsWith("ramayana_vol") }!!.sortedBy { it.name }
-    if (ram.isNotEmpty()) run("ramayana", ram, File(data, "gold_ramayana.jsonl"))
+    if (ram.isNotEmpty() && "ramayana" in sets) run("ramayana", ram, File(data, "gold_ramayana.jsonl"))
 
     File(out, "results-$modelName.jsonl").writeText(results.joinToString("\n") { it.toString() } + "\n")
-    val inv = results.filter { it["set"]!!.jsonPrimitive.content == "inventory" }
-    val pass = inv.count { it["verdict"]!!.jsonPrimitive.content == "pass" }
-    println("[$modelName] inventory: $pass of ${inv.size} pass")
+    for ((set, rs) in results.groupBy { it["set"]!!.jsonPrimitive.content }) {
+        val counts = rs.groupingBy { it["verdict"]!!.jsonPrimitive.content }.eachCount()
+        println("[$modelName] SUMMARY $set: ${rs.size} questions, $counts")
+    }
 }
 
 /** Keeps the raw model replies so failures can be diagnosed. */
@@ -90,6 +98,19 @@ class Recorder(private val inner: Llm) : Llm {
 }
 
 private fun numbers(s: String) = Regex("-?\\d[\\d,]*(\\.\\d+)?").findAll(s).mapNotNull { it.value.replace(",", "").toDoubleOrNull() }.toList()
+
+/**
+ * Text scoring: every "must" item (alternatives split by |) must appear in an answer.
+ * Verdicts: pass, partly (right but labelled Partly), missed (said not found), wrong, made-up (answered an unanswerable).
+ */
+fun scoreText(g: JsonObject, cards: List<AnswerCard>): String {
+    val answered = cards.filter { it.status != Status.NOT_FOUND }
+    if (g["expected_status"]!!.jsonPrimitive.content == "not_found") return if (answered.isEmpty()) "pass" else "made-up"
+    if (answered.isEmpty()) return "missed"
+    val must = g["must"]!!.jsonArray.map { it.jsonPrimitive.content }
+    val hit = answered.firstOrNull { c -> must.all { m -> m.split("|").any { alt -> Regex("\\b" + Regex.escape(alt), RegexOption.IGNORE_CASE).containsMatchIn(c.answer) } } }
+    return when { hit == null -> "wrong"; hit.status == Status.PARTLY -> "partly"; else -> "pass" }
+}
 
 /** Exact-answer scoring for the synthetic inventory set. */
 fun scoreInventory(g: JsonObject, cards: List<AnswerCard>): String {

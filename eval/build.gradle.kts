@@ -15,6 +15,7 @@ kotlin { compilerOptions { jvmTarget.set(JvmTarget.JVM_17) } }
 dependencies {
     implementation(project(":engine"))
     implementation("org.xerial:sqlite-jdbc:3.50.3.0")
+    implementation("org.apache.pdfbox:pdfbox:2.0.32")
 }
 
 application { mainClass.set("docre.eval.MainKt") }

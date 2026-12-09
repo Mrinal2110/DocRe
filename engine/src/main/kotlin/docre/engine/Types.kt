@@ -36,3 +36,10 @@ interface Llm {
     /** Returns the model's reply. [grammar] is a GBNF grammar that constrains the output, or null. */
     fun complete(system: String, user: String, grammar: String?, maxTokens: Int): String
 }
+
+/** Turns text into a normalised vector for meaning-based search (bge-small via llama.cpp on Android). */
+interface Embedder {
+    fun embed(text: String): FloatArray?
+    /** bge models expect this prefix on questions (not on passages). */
+    val queryPrefix: String get() = "Represent this sentence for searching relevant passages: "
+}

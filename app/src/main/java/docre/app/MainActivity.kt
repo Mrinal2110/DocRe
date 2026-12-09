@@ -66,7 +66,9 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        library = Library(File(filesDir, "library"), AndroidDb.factory, { LlamaLlm }, PdfBoxReader(this))
+        library = Library(File(filesDir, "library"), AndroidDb.factory, { LlamaLlm }, PdfBoxReader(this), {
+            LlamaLlm.embedder(applicationInfo.nativeLibraryDir, Models.file(this, Models.search).path)
+        })
         setContentView(buildUi())
         refreshModel(); refreshDocs()
         resumeDownloadWatch()
@@ -158,6 +160,7 @@ class MainActivity : AppCompatActivity() {
         val m = selectedModel()
         if (Models.isReady(this, m)) { modelStatus.text = "Already downloaded."; return }
         prefs.edit().putLong("download_${m.id}", Models.download(this, m)).apply()
+        if (!Models.isReady(this, Models.search)) Models.download(this, Models.search)
         resumeDownloadWatch()
     }
 

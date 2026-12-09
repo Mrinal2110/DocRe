@@ -16,6 +16,7 @@ class AndroidDb(private val db: SQLiteDatabase) : Db {
                     is Long -> st.bindLong(i + 1, a)
                     is Int -> st.bindLong(i + 1, a.toLong())
                     is Double -> st.bindDouble(i + 1, a)
+                    is ByteArray -> st.bindBlob(i + 1, a)
                     else -> st.bindString(i + 1, a.toString())
                 }
             }
@@ -31,6 +32,7 @@ class AndroidDb(private val db: SQLiteDatabase) : Db {
                     Cursor.FIELD_TYPE_NULL -> null
                     Cursor.FIELD_TYPE_INTEGER -> c.getLong(i)
                     Cursor.FIELD_TYPE_FLOAT -> c.getDouble(i)
+                    Cursor.FIELD_TYPE_BLOB -> c.getBlob(i)
                     else -> c.getString(i)
                 }
             }

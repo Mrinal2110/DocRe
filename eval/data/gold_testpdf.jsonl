@@ -1,0 +1,25 @@
+{"id": "pdf-01", "question": "Who created One Piece?", "expected": "Eiichiro Oda", "must": ["Oda"], "expected_status": "explicit"}
+{"id": "pdf-02", "question": "What is Luffy's dream?", "expected": "To become the King of the Pirates by finding the One Piece", "must": ["King of the Pirates"], "expected_status": "explicit"}
+{"id": "pdf-03", "question": "How many members are in the Straw Hat crew?", "expected": "Ten", "must": ["ten|10"], "expected_status": "explicit"}
+{"id": "pdf-04", "question": "What ship do the Straw Hats travel on?", "expected": "The Thousand Sunny", "must": ["Thousand Sunny"], "expected_status": "explicit"}
+{"id": "pdf-05", "question": "Who was the first member to join Luffy's crew?", "expected": "Roronoa Zoro", "must": ["Zoro"], "expected_status": "explicit"}
+{"id": "pdf-06", "question": "What is Zoro's fighting style called?", "expected": "Santoryu, a three-sword style", "must": ["Santoryu"], "expected_status": "explicit"}
+{"id": "pdf-07", "question": "What weapon does Nami use?", "expected": "The Clima-Tact", "must": ["Clima-Tact"], "expected_status": "explicit"}
+{"id": "pdf-08", "question": "What is Sanji's dream?", "expected": "To discover the All Blue", "must": ["All Blue"], "expected_status": "explicit"}
+{"id": "pdf-09", "question": "Why does Sanji fight only with kicks?", "expected": "He considers his hands essential for cooking", "must": ["hands", "cook"], "expected_status": "explicit"}
+{"id": "pdf-10", "question": "When did the One Piece anime premiere?", "expected": "October 20, 1999", "must": ["1999"], "expected_status": "explicit"}
+{"id": "pdf-11", "question": "Why can't Luffy swim?", "expected": "Eating the Devil Fruit made him lose the ability to swim", "must": ["Devil Fruit"], "expected_status": "explicit"}
+{"id": "pdf-12", "question": "Who inspired Luffy when he was a child?", "expected": "Red-Haired Shanks", "must": ["Shanks"], "expected_status": "explicit"}
+{"id": "pdf-13", "question": "What started the Great Pirate Era?", "expected": "Gol D. Roger revealing before his execution that he had left his treasure somewhere in the world", "must": ["Roger", "treasure"], "expected_status": "explicit"}
+{"id": "pdf-14", "question": "What is Zoro's weakness?", "expected": "A notoriously poor sense of direction", "must": ["direction"], "expected_status": "explicit"}
+{"id": "pdf-15", "question": "Who is the doctor of the Straw Hat Pirates?", "expected": null, "must": [], "expected_status": "not_found", "notes": "No doctor is described in the document (Chopper is not mentioned)"}
+{"id": "pdf-16", "question": "What is Luffy's bounty?", "expected": null, "must": [], "expected_status": "not_found"}
+{"id": "pdf-17", "question": "What are the four compartments of a cow's stomach?", "expected": "Rumen, reticulum, omasum and abomasum", "must": ["rumen", "reticulum", "omasum", "abomasum"], "expected_status": "explicit"}
+{"id": "pdf-18", "question": "What is rumination?", "expected": "Chewing the cud: cows swallow food and later bring it back into the mouth to chew again", "must": ["cud|chew"], "expected_status": "explicit"}
+{"id": "pdf-19", "question": "Which cattle breed gives milk with high butterfat?", "expected": "Jersey", "must": ["Jersey"], "expected_status": "explicit"}
+{"id": "pdf-20", "question": "What are young cows called?", "expected": "Calves", "must": ["calves|calf"], "expected_status": "explicit"}
+{"id": "pdf-21", "question": "Which greenhouse gas do cows produce?", "expected": "Methane", "must": ["methane"], "expected_status": "explicit"}
+{"id": "pdf-22", "question": "How is cow dung used?", "expected": "Organic fertilizer, traditional fuel, and biogas for energy", "must": ["fertili"], "expected_status": "explicit"}
+{"id": "pdf-23", "question": "Name the Indian cattle breeds mentioned.", "expected": "Gir, Sahiwal, Red Sindhi, Ongole, Tharparkar, Kankrej", "must": ["Gir", "Sahiwal"], "expected_status": "explicit"}
+{"id": "pdf-24", "question": "How many litres of milk does a cow give per day?", "expected": null, "must": [], "expected_status": "not_found"}
+{"id": "pdf-25", "question": "How long do cows live?", "expected": null, "must": [], "expected_status": "not_found"}

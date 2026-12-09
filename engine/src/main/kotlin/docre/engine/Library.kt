@@ -13,6 +13,8 @@ class Library(
     private val dbs: DbFactory,
     private val llm: () -> Llm,
     private val pdf: PdfReader? = null,
+    /** Optional meaning-based search. Without it, search is keywords only. */
+    private val embedder: (() -> Embedder?)? = null,
 ) {
     companion object {
         const val MAX_DOCS = 20
@@ -23,13 +25,14 @@ class Library(
     }
 
     private val db: Db
-    @Volatile private var index: Bm25 = Bm25(emptyList())
+    @Volatile private var index = HybridIndex(emptyList(), emptyList())
 
     init {
         dir.mkdirs(); File(dir, "tables").mkdirs()
         db = dbs.open(File(dir, "library.db").path, readOnly = false)
         db.exec("CREATE TABLE IF NOT EXISTS docs (id INTEGER PRIMARY KEY, name TEXT, path TEXT, status TEXT, error TEXT, has_tables INTEGER DEFAULT 0, added INTEGER)")
-        db.exec("CREATE TABLE IF NOT EXISTS chunks (id INTEGER PRIMARY KEY, doc_id INTEGER, ord INTEGER, text TEXT, location TEXT)")
+        db.exec("CREATE TABLE IF NOT EXISTS chunks (id INTEGER PRIMARY KEY, doc_id INTEGER, ord INTEGER, text TEXT, location TEXT, vec BLOB)")
+        runCatching { db.exec("ALTER TABLE chunks ADD COLUMN vec BLOB") } // libraries made by v0.1
         reindex()
     }
 
@@ -69,9 +72,16 @@ class Library(
             progress("Splitting text")
             val chunks = Chunker.chunk(parsed.blocks) + rowBlocks
             if (chunks.isEmpty()) throw IllegalArgumentException("No text could be read from this file. Scanned documents are not supported yet.")
+            val emb = embedder?.invoke()
+            val vectors = chunks.mapIndexed { i, c ->
+                if (emb == null) null else {
+                    if (i % 20 == 0) progress("Building the meaning index ${i * 100 / chunks.size}%")
+                    emb.embed(c.text)?.let { HybridIndex.toBytes(it) }
+                }
+            }
             db.transaction {
                 db.exec("DELETE FROM chunks WHERE doc_id = ?", listOf(id))
-                chunks.forEachIndexed { i, c -> db.exec("INSERT INTO chunks (doc_id, ord, text, location) VALUES (?,?,?,?)", listOf(id, i, c.text, c.location)) }
+                chunks.forEachIndexed { i, c -> db.exec("INSERT INTO chunks (doc_id, ord, text, location, vec) VALUES (?,?,?,?,?)", listOf(id, i, c.text, c.location, vectors[i])) }
                 db.exec("UPDATE docs SET status = ?, error = NULL, has_tables = ? WHERE id = ?", listOf(READY, if (parsed.tables.isNotEmpty()) 1 else 0, id))
             }
             progress("Building the search index")
@@ -94,8 +104,9 @@ class Library(
     }
 
     private fun reindex() {
-        val rows = db.query("SELECT c.id, c.doc_id, c.text, c.location FROM chunks c JOIN docs d ON d.id = c.doc_id WHERE d.status = ? ORDER BY c.doc_id, c.ord", listOf(READY)).rows
-        index = Bm25(rows.map { Chunk(it[0] as Long, it[1] as Long, it[2] as String, it[3] as String) })
+        val rows = db.query("SELECT c.id, c.doc_id, c.text, c.location, c.vec FROM chunks c JOIN docs d ON d.id = c.doc_id WHERE d.status = ? ORDER BY c.doc_id, c.ord", listOf(READY)).rows
+        index = HybridIndex(rows.map { Chunk(it[0] as Long, it[1] as Long, it[2] as String, it[3] as String) },
+            rows.map { (it[4] as ByteArray?)?.let(HybridIndex::fromBytes) })
     }
 
     /**
@@ -109,7 +120,8 @@ class Library(
         val prevText = previous?.let { "Q: ${it.first} A: ${it.second.take(300)}" }
         val searchText = if (previous != null && Text.terms(question).size < 6) "$question ${previous.first}" else question
 
-        val hits = index.search(searchText, limit = 60)
+        val qVec = if (index.hasVectors) embedder?.invoke()?.let { e -> e.embed(e.queryPrefix + searchText) } else null
+        val hits = index.search(searchText, qVec, limit = 60)
         val bestByDoc = hits.groupBy { it.chunk.docId }.mapValues { (_, h) -> h.maxOf { it.score } }
         val top = bestByDoc.values.maxOrNull() ?: 0.0
         val candidates = linkedSetOf<Long>()
