@@ -36,10 +36,11 @@ fun main(args: Array<String>) {
         val library = Library(work, DbFactory { p, ro -> JdbcDb(p, ro) }, { rec })
         for (d in docs) library.ingest(library.add(d), d)
         var previous: Pair<String, String>? = null
+        var verbose = 2
         for (line in gold.readLines().filter { it.isNotBlank() }) {
             val g = Json.parseToJsonElement(line).jsonObject
             val q = g["question"]!!.jsonPrimitive.content
-            rec.calls.clear()
+            rec.calls.clear(); rec.prompts.clear()
             val t0 = System.currentTimeMillis()
             val cards = try { library.ask(q, previous) } catch (e: Exception) {
                 listOf(AnswerCard("ERROR", Status.NOT_FOUND, "", missing = e.toString()))
@@ -63,6 +64,8 @@ fun main(args: Array<String>) {
             results += r
             println("[$modelName] ${g["id"]!!.jsonPrimitive.content} $verdict ${"%.1f".format(secs)}s :: $q -> " +
                 cards.joinToString(" || ") { "${it.status.label}: ${it.answer.replace('\n', ' ').take(160)}" })
+            rec.calls.forEach { println("    model> ${it.replace('\n', ' ').take(400)}") }
+            if (verbose-- > 0) rec.prompts.forEach { println("    prompt> ${it.replace("\n", " | ").take(3000)}") }
         }
     }
 
@@ -79,8 +82,11 @@ fun main(args: Array<String>) {
 /** Keeps the raw model replies so failures can be diagnosed. */
 class Recorder(private val inner: Llm) : Llm {
     val calls = mutableListOf<String>()
-    override fun complete(system: String, user: String, grammar: String?, maxTokens: Int): String =
-        inner.complete(system, user, grammar, maxTokens).also { calls += it }
+    val prompts = mutableListOf<String>()
+    override fun complete(system: String, user: String, grammar: String?, maxTokens: Int): String {
+        prompts += user
+        return inner.complete(system, user, grammar, maxTokens).also { calls += it }
+    }
 }
 
 private fun numbers(s: String) = Regex("-?\\d[\\d,]*(\\.\\d+)?").findAll(s).mapNotNull { it.value.replace(",", "").toDoubleOrNull() }.toList()
