@@ -91,6 +91,7 @@ fun main(args: Array<String>) {
     }
     val sets = (System.getenv("EVAL_SETS") ?: "testpdf").split(",")
     if ("testpdf" in sets) run("testpdf", listOf(File(data, "testpdf_onepiece_cow.pdf")), File(data, "gold_testpdf.jsonl"))
+    if ("holdout" in sets) run("holdout", listOf(File(data, "testpdf_onepiece_cow.pdf")), File(data, "gold_testpdf_holdout.jsonl"))
     val ram = data.listFiles { f -> f.name.startsWith("ramayana_vol") }!!.sortedBy { it.name }
     if (ram.isNotEmpty() && "ramayana" in sets) run("ramayana", ram, File(data, "gold_ramayana.jsonl"))
     File(out, "results-reader.jsonl").writeText(results.joinToString("\n") + "\n")

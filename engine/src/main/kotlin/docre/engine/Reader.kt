@@ -168,7 +168,7 @@ class SpanAnswerer(
         for (c in passages) {
             val s = reader.read(question, c.text) ?: continue
             if (nullRatio > 0 && s.score <= s.noAnswer * nullRatio) continue
-            if (minTermCover > 0 && cover(question, c.text) < minTermCover) continue
+            if (minTermCover > 0 && cover(question, sentenceAround(c.text, s.start, s.end, before = 1)) < minTermCover) continue
             if (best == null || s.score > best.second.score) best = c to s
         }
         val (chunk, span) = best ?: return AnswerCard(docName, Status.NOT_FOUND, "", missing = NOT_PROVIDED)
@@ -188,9 +188,10 @@ class SpanAnswerer(
     }
 
     /** The sentence (or sentences) of [text] that contain the span. */
-    fun sentenceAround(text: String, start: Int, end: Int): String {
+    fun sentenceAround(text: String, start: Int, end: Int, before: Int = 0): String {
         val bounds = Regex("(?<=[.!?])\\s+(?=[\"'‘“(\\[]?[A-Z0-9])|\\n+").findAll(text).map { it.range.first to it.range.last + 1 }.toList()
-        val s = bounds.lastOrNull { it.second <= start }?.second ?: 0
+        val prior = bounds.filter { it.second <= start }
+        val s = prior.getOrNull(prior.size - 1 - before)?.second ?: 0
         val e = bounds.firstOrNull { it.first >= end }?.first ?: text.length
         return text.substring(s, e).trim()
     }
