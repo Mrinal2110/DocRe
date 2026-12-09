@@ -1,0 +1,21 @@
+name: Mirror test texts to a release
+
+# Public-domain Ramayana volumes (Project Gutenberg #57265, #57826) used by the accuracy test,
+# copied into the "testdata" release for machines that cannot reach gutenberg.org.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for n in 57265 57826; do curl -fsSL -o pg$n.txt "https://www.gutenberg.org/cache/epub/$n/pg$n.txt"; done
+          gh release delete testdata --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          gh release create testdata --repo "$GITHUB_REPOSITORY" --prerelease --title "Test texts (public domain)" \
+            --notes "Project Gutenberg #57265 and #57826 (Ramayana, public domain in the USA)." pg57265.txt pg57826.txt
