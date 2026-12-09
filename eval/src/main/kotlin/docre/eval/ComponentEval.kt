@@ -28,7 +28,8 @@ import kotlin.concurrent.thread
  */
 fun main(args: Array<String>) {
     val reader = ExtractiveReader(WordPiece(File(args[1]).readLines(), lowercase = System.getenv("UNCASED") == "1"), OnnxQaNet(args[0]))
-    val finder = SpanAnswerer(reader, minScore = 0.35, nullRatio = 1.0, minTermCover = 0.34)
+    var finder = SpanAnswerer(reader, minScore = 0.35, nullRatio = 1.0, minTermCover = 0.34)
+    val stages = (System.getenv("STAGES") ?: "1,2,5").split(",")
     val data = File(args[2]); val out = File(args[3]).apply { mkdirs() }
     LlamaLlm.loadLibrary(args[4])
     val emb = LlamaLlm.embedder(args[5], Runtime.getRuntime().availableProcessors())
@@ -45,8 +46,8 @@ fun main(args: Array<String>) {
     val ram = listOf(File(data, "ramayana_vol1.txt"), File(data, "ramayana_vol2.txt"))
 
     // ---------- 1. Background reading ----------
-    println("=== STAGE 1: background reading ===")
-    for ((label, e) in listOf("keywords only" to null, "keywords + meaning" to emb)) {
+    if ("1" in stages) println("=== STAGE 1: background reading ===")
+    if ("1" in stages) for ((label, e) in listOf("keywords only" to null, "keywords + meaning" to emb)) {
         val l = lib("bg-$label".replace(" ", "_"), e)
         val t0 = System.nanoTime(); l.ingest(l.add(pdf), pdf); val pdfMs = (System.nanoTime() - t0) / 1_000_000
         val id = l.add(ram[0])
@@ -67,7 +68,7 @@ fun main(args: Array<String>) {
         l.close()
     }
     // Resume after the app is killed mid-read: the document is left "being read"; a new start finds it.
-    run {
+    if ("1" in stages) run {
         val l = lib("bg-resume", null); l.add(pdf); l.close()
         val l2 = Library(File(out, "bg-resume"), DbFactory { p, ro -> JdbcDb(p, ro) }, { noLlm }, PdfBoxDesktop, null, { finder })
         val left = l2.unfinished()
@@ -81,7 +82,7 @@ fun main(args: Array<String>) {
     val sets = listOf(
         Triple("testpdf", listOf(pdf), gold("gold_testpdf.jsonl") + gold("gold_testpdf_holdout.jsonl")),
         Triple("ramayana", ram, gold("gold_ramayana.jsonl")))
-    for ((set, docs, qs) in sets) for ((label, e) in listOf("keywords" to null, "keywords+meaning" to emb)) {
+    if ("2" in stages) for ((set, docs, qs) in sets) for ((label, e) in listOf("keywords" to null, "keywords+meaning" to emb)) {
         val name = "c-$set-$label"
         val l = lib(name, e)
         docs.forEach { l.ingest(l.add(it), it) }
@@ -133,5 +134,41 @@ fun main(args: Array<String>) {
         println("PIPELINE $set/$label: $pipeRight right, $pipeWrong wrong, $pipeMissed 'not provided' out of $n answerable; ${abstained}/${unanswerable.size} unanswerable correctly said 'Not Provided'")
         println("PRESENT  $set/$label: $shown answers shown; source sentence word-for-word in document: $verbatim/$shown; answer inside its sentence: $answerInQuote/$shown")
         l.close()
+    }
+
+    // ---------- 5. Pass/fail at every stage: what is shown, what goes to the cloud ----------
+    if ("5" in stages) {
+        val variants = listOf(
+            "current checks" to SpanAnswerer(reader, 0.35, 1.0, 0.34),
+            "+ top-two agree" to SpanAnswerer(reader, 0.35, 1.0, 0.34, checkAgreement = true),
+            "+ answer kind" to SpanAnswerer(reader, 0.35, 1.0, 0.34, checkKind = true),
+            "+ both" to SpanAnswerer(reader, 0.35, 1.0, 0.34, checkAgreement = true, checkKind = true))
+        for ((set, docs, qs) in sets) {
+            val name = "s5-$set"
+            val l = Library(File(out, name).apply { deleteRecursively() }, DbFactory { p, ro -> JdbcDb(p, ro) }, { noLlm }, PdfBoxDesktop, null, { finder })
+            docs.forEach { l.ingest(l.add(it), it) }
+            println("\n=== STAGE CHECKS: $set (${qs.size} questions) ===")
+            for ((vName, v) in variants) {
+                finder = v
+                var right = 0; var wrong = 0; var shownNotInDoc = 0; var cloudAnswerable = 0; var cloudNotInDoc = 0
+                val why = mutableMapOf<String, Int>(); val wrongs = mutableListOf<String>()
+                for (g in qs) {
+                    val q = g["question"]!!.jsonPrimitive.content
+                    val c = l.ask(q).first()
+                    val inDoc = g["expected_status"]!!.jsonPrimitive.content != "not_found"
+                    if (c.status == Status.NOT_FOUND) {
+                        if (inDoc) cloudAnswerable++ else cloudNotInDoc++
+                        val st = (c.failedStage ?: "none").substringBefore(" (")
+                        why[st] = (why[st] ?: 0) + 1
+                    } else if (!inDoc) { shownNotInDoc++; wrongs += "${g["id"]!!.jsonPrimitive.content} (not in doc): ${c.answer}" }
+                    else if (holds(c.answer, must(g))) right++ else { wrong++; wrongs += "${g["id"]!!.jsonPrimitive.content}: ${c.answer}" }
+                }
+                val answerable = qs.count { it["expected_status"]!!.jsonPrimitive.content != "not_found" }
+                println("CHECKS $set [$vName]: phone shows $right right + $wrong wrong of $answerable answerable, and ${shownNotInDoc} answers to not-in-doc questions; cloud called for $cloudAnswerable answerable + $cloudNotInDoc not-in-doc")
+                println("   wrong shown: ${wrongs.joinToString("; ").ifEmpty { "none" }}")
+                println("   stage that failed: $why")
+            }
+            l.close()
+        }
     }
 }

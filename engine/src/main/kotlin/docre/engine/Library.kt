@@ -17,6 +17,8 @@ class Library(
     private val embedder: (() -> Embedder?)? = null,
     /** Optional small answer-finder. When set, text questions use it instead of [llm]. */
     private val spans: (() -> SpanAnswerer?)? = null,
+    /** Documents with more passages than this are "books": the phone answer-finder does not answer them (tests: too many wrong picks). */
+    private val bookPassages: Int = Int.MAX_VALUE,
 ) {
     companion object {
         const val MAX_DOCS = 20
@@ -29,6 +31,7 @@ class Library(
 
     private val db: Db
     @Volatile private var index = HybridIndex(emptyList(), emptyList())
+    @Volatile private var passageCount = emptyMap<Long, Int>()
 
     init {
         dir.mkdirs(); File(dir, "tables").mkdirs()
@@ -108,6 +111,7 @@ class Library(
 
     private fun reindex() {
         val rows = db.query("SELECT c.id, c.doc_id, c.text, c.location, c.vec FROM chunks c JOIN docs d ON d.id = c.doc_id WHERE d.status = ? ORDER BY c.doc_id, c.ord", listOf(READY)).rows
+        passageCount = rows.groupingBy { it[1] as Long }.eachCount()
         index = HybridIndex(rows.map { Chunk(it[0] as Long, it[1] as Long, it[2] as String, it[3] as String) },
             rows.map { (it[4] as ByteArray?)?.let(HybridIndex::fromBytes) })
     }
@@ -137,7 +141,10 @@ class Library(
         val cards = candidates.mapNotNull { id -> docs.find { it.id == id } }.map { doc ->
             val docHits = hits.filter { it.chunk.docId == doc.id }.take(5).map { it.chunk }
             val tableCard = if (doc.hasTables) answerFromTables(model, doc, question, prevText) else null
-            tableCard ?: finder?.answer(doc.name, question, docHits) ?: TextAnswerer(model).answer(doc.name, question, docHits, prevText)
+            val book = finder != null && (passageCount[doc.id] ?: 0) > bookPassages
+            tableCard ?: (if (book) AnswerCard(doc.name, Status.NOT_FOUND, "", missing = SpanAnswerer.NOT_PROVIDED,
+                failedStage = "search: long document, answered from the cloud pack") else null)
+                ?: finder?.answer(doc.name, question, docHits) ?: TextAnswerer(model).answer(doc.name, question, docHits, prevText)
         }
         val answered = cards.filter { it.status != Status.NOT_FOUND }
         return answered.ifEmpty { stillReading() ?: listOf(cards.first().copy(docName = if (cards.size == 1) cards[0].docName else "Your documents")) }

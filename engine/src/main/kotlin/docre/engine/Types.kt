@@ -21,6 +21,11 @@ data class AnswerCard(
     val howWorkedOut: String? = null,
     /** What could not be confirmed, or why nothing was found. */
     val missing: String? = null,
+    /**
+     * Set when the phone could not answer safely: which stage failed and why, e.g. "find: top two picks disagree".
+     * The app then asks the cloud (once per document). Null for answers and for table results.
+     */
+    val failedStage: String? = null,
 )
 
 /** A block of plain text from a document, with a human-readable location such as "Page 3". */

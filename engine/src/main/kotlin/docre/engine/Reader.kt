@@ -160,23 +160,72 @@ class SpanAnswerer(
     private val nullRatio: Double = 0.0,
     /** Share of the question's key words that must appear in the answer's sentence (stops answers about something else). */
     private val minTermCover: Double = 0.0,
+    /** Stage 2: fail when the two best picks (from different passages) disagree with close scores. */
+    private val checkAgreement: Boolean = false,
+    /** Stage 3: fail when the answer is the wrong kind ("who" without a name, "how many" without a number). */
+    private val checkKind: Boolean = false,
 ) {
     companion object { const val NOT_PROVIDED = "Not Provided in Docs" }
 
+    /**
+     * Four stages, each with a strict pass/fail. The answer is shown only if all pass; otherwise the card is
+     * "Not Provided in Docs" with [AnswerCard.failedStage] set, which tells the app to ask the cloud.
+     */
     fun answer(docName: String, question: String, passages: List<Chunk>): AnswerCard {
-        var best: Pair<Chunk, ExtractiveReader.Span>? = null
+        fun fail(stage: String, guess: String? = null) = AnswerCard(docName, Status.NOT_FOUND, "", missing = NOT_PROVIDED,
+            howWorkedOut = guess, failedStage = stage)
+        // 1. Search: some passage must hold most of the question's key words.
+        if (passages.isEmpty()) return fail("search: no passage found")
+        if (minTermCover > 0 && passages.maxOf { cover(question, it.text) } < 0.5) return fail("search: no passage holds most of the question's key words")
+        // 2. Find: the model's pick in each passage, kept only if it beats "no answer" and the sentence fits the question.
+        val picks = mutableListOf<Pair<Chunk, ExtractiveReader.Span>>()
+        var bestRejected: ExtractiveReader.Span? = null
         for (c in passages) {
             val s = reader.read(question, c.text) ?: continue
-            if (nullRatio > 0 && s.score <= s.noAnswer * nullRatio) continue
-            if (minTermCover > 0 && cover(question, sentenceAround(c.text, s.start, s.end, before = 1)) < minTermCover) continue
-            if (best == null || s.score > best.second.score) best = c to s
+            val beatsNull = nullRatio <= 0 || s.score > s.noAnswer * nullRatio
+            val fits = minTermCover <= 0 || cover(question, sentenceAround(c.text, s.start, s.end, before = 1)) >= minTermCover
+            if (beatsNull && fits) picks += c to s else if (bestRejected == null || s.score > bestRejected.score) bestRejected = s
         }
-        val (chunk, span) = best ?: return AnswerCard(docName, Status.NOT_FOUND, "", missing = NOT_PROVIDED)
-        if (span.score < minScore) return AnswerCard(docName, Status.NOT_FOUND, "", missing = NOT_PROVIDED,
-            howWorkedOut = "best guess \"${span.text}\" score %.2f".format(span.score))
-        return AnswerCard(docName, Status.FOUND, span.text.trim(),
-            quotes = listOf(Quote(sentenceAround(chunk.text, span.start, span.end), chunk.location)),
+        picks.sortByDescending { it.second.score }
+        val (chunk, span) = picks.firstOrNull() ?: return fail(
+            if (bestRejected == null) "find: no answer in the passages" else "find: no pick fits the question",
+            bestRejected?.let { "best guess \"${it.text}\" score %.2f".format(it.score) })
+        if (span.score < minScore) return fail("find: low score", "best guess \"${span.text}\" score %.2f".format(span.score))
+        if (checkAgreement) picks.getOrNull(1)?.let { (_, s2) ->
+            if (s2.score >= 0.7 * span.score && !sameAnswer(span.text, s2.text)) return fail("find: top two picks disagree",
+                "\"${span.text}\" %.2f vs \"${s2.text}\" %.2f".format(span.score, s2.score))
+        }
+        // 3. Check: the answer must be the kind the question asks for, and not just echo the question.
+        val answer = span.text.trim()
+        if (checkKind) kindProblem(question, answer)?.let { return fail("check: $it", "best guess \"$answer\"") }
+        // 4. Present: the shown sentence is copied from the passage and contains the answer.
+        val sentence = sentenceAround(chunk.text, span.start, span.end)
+        if (sentence !in chunk.text || answer !in sentence) return fail("present: sentence does not hold the answer")
+        return AnswerCard(docName, Status.FOUND, answer, quotes = listOf(Quote(sentence, chunk.location)),
             howWorkedOut = "score %.2f".format(span.score))
+    }
+
+    private fun sameAnswer(a: String, b: String): Boolean {
+        val x = Text.terms(a).toSet(); val y = Text.terms(b).toSet()
+        if (x.isEmpty() || y.isEmpty()) return a.trim().equals(b.trim(), ignoreCase = true)
+        return x.intersect(y).size.toDouble() / minOf(x.size, y.size) >= 0.5
+    }
+
+    /** Why [answer] is the wrong kind of answer for [question], or null if it fits. */
+    fun kindProblem(question: String, answer: String): String? {
+        val q = question.lowercase().trim()
+        val qTerms = Text.terms(question).toSet()
+        val aTerms = Text.terms(answer)
+        if (aTerms.isNotEmpty() && aTerms.all { it in qTerms }) return "answer only repeats the question"
+        val hasNumber = Regex("\\d|\\b(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|hundred|thousand|dozen|several|many|few)\\b", RegexOption.IGNORE_CASE).containsMatchIn(answer)
+        val hasDate = Regex("\\b(1[0-9]{3}|20[0-9]{2})\\b|\\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\\b|\\b(century|age|year|day|night|morning|evening|spring|summer|winter|autumn|monsoon|before|after|during|when|until)\\b", RegexOption.IGNORE_CASE).containsMatchIn(answer)
+        val hasName = Regex("\\b[A-Z][a-z]+").containsMatchIn(answer)
+        return when {
+            Regex("^(how many|how much|how old|how long|what number|what percentage)\\b").containsMatchIn(q) && !hasNumber -> "asked for a number, answer has none"
+            Regex("^(when|what year|in what year|which year|what date|on what date)\\b").containsMatchIn(q) && !hasDate && !hasNumber -> "asked when, answer has no date or time"
+            Regex("^(who|whom|whose)\\b").containsMatchIn(q) && !hasName -> "asked who, answer names no one"
+            else -> null
+        }
     }
 
     /** Share of the question's key words (stemmed; a shared 4-letter start counts, e.g. child/childhood) found in [sentence]. */
