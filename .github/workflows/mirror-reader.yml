@@ -1,0 +1,26 @@
+name: Mirror answer-finder model
+
+# Adds the small answer-finder model (DistilBERT fine-tuned on SQuAD, Apache-2.0, int8 ONNX)
+# to this repo's "models" release, so machines that cannot reach Hugging Face can fetch it.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/mirror-reader.yml
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download and add to the models release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base=https://huggingface.co/Xenova/distilbert-base-cased-distilled-squad/resolve/main
+          curl -fsSL -o distilbert-squad-int8.onnx $base/onnx/model_int8.onnx
+          curl -fsSL -o distilbert-squad-vocab.txt $base/vocab.txt
+          sha256sum distilbert-squad-* | tee distilbert-squad.sha256
+          gh release upload models --repo "$GITHUB_REPOSITORY" --clobber distilbert-squad-int8.onnx distilbert-squad-vocab.txt distilbert-squad.sha256
