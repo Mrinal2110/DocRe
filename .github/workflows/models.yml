@@ -18,7 +18,11 @@ jobs:
         run: |
           curl -fsSL -o Qwen3.5-0.8B-Q4_K_M.gguf https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf
           curl -fsSL -o Qwen3.5-2B-Q4_K_M.gguf https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf
+          curl -fsSL -o Qwen3.5-4B-Q4_K_M.gguf https://huggingface.co/unsloth/Qwen3.5-4B-GGUF/resolve/main/Qwen3.5-4B-Q4_K_M.gguf
           sha256sum *.gguf | tee SHA256SUMS
+          # GitHub release files are limited to 2 GB, so the 4B file is split; join with: cat part-* > file
+          split -b 1900M -d Qwen3.5-4B-Q4_K_M.gguf Qwen3.5-4B-Q4_K_M.gguf.part-
+          rm Qwen3.5-4B-Q4_K_M.gguf
           gh release delete models --repo "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
           gh release create models --repo "$GITHUB_REPOSITORY" --prerelease --title "Model files (mirror of Hugging Face, Apache-2.0)" \
-            --notes "unsloth/Qwen3.5-0.8B-GGUF and unsloth/Qwen3.5-2B-GGUF, Q4_K_M. Licence: Apache-2.0." *.gguf SHA256SUMS
+            --notes "unsloth/Qwen3.5-0.8B-GGUF and unsloth/Qwen3.5-2B-GGUF, Q4_K_M. Licence: Apache-2.0." *.gguf *.part-* SHA256SUMS
