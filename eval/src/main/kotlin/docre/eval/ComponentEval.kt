@@ -171,4 +171,59 @@ fun main(args: Array<String>) {
             l.close()
         }
     }
+
+    // ---------- 6. Show up to 3 found passages (labelled) instead of one picked answer ----------
+    if ("6" in stages) {
+        val base = SpanAnswerer(reader, 0.35, 1.0, 0.34)
+        for ((set, docs, qs) in sets) for ((label, e) in listOf("keywords" to null, "keywords+meaning" to emb)) {
+            val name = "s6-$set-$label"
+            val l = lib(name, e)
+            docs.forEach { l.ingest(l.add(it), it) }
+            val nShow = 3
+            var rightTop1 = 0; var rightAny = 0; var directRight = 0; var directWrong = 0; var shownTotal = 0; var shownNoise = 0
+            var notInDocShown = 0; var notInDocDirect = 0; var nothing = 0
+            val answerable = qs.filter { it["expected_status"]!!.jsonPrimitive.content != "not_found" }
+            val lines = mutableListOf<String>()
+            for (g in qs) {
+                val q = g["question"]!!.jsonPrimitive.content; val m = must(g)
+                val passages = l.searchPassages(q, 8)
+                data class Item(val sentence: String, val where: String, val score: Double, val direct: Boolean)
+                val items = passages.mapNotNull { c ->
+                    val sp = reader.read(q, c.text) ?: return@mapNotNull null
+                    val sent = base.sentenceAround(c.text, sp.start, sp.end, before = 1)
+                    if (sp.score <= sp.noAnswer || base.cover(q, sent) < 0.34) return@mapNotNull null
+                    Item(sent, c.location, sp.score, sp.score >= 0.35 && base.kindProblem(q, sp.text.trim()) == null)
+                }.sortedByDescending { it.score }.distinctBy { it.sentence }.take(nShow)
+                val inDoc = g["expected_status"]!!.jsonPrimitive.content != "not_found"
+                if (items.isEmpty()) { nothing++; continue }
+                if (!inDoc) { notInDocShown++; if (items.any { it.direct }) notInDocDirect++; lines += "  ${g["id"]!!.jsonPrimitive.content} (not in doc) shown: ${items.first().sentence.take(110)}"; continue }
+                shownTotal += items.size
+                val ok = items.map { holds(it.sentence, m) }
+                shownNoise += ok.count { !it }
+                if (ok[0]) rightTop1++
+                if (ok.any { it }) rightAny++
+                items.forEachIndexed { k, it -> if (it.direct) { if (ok[k]) directRight++ else directWrong++ } }
+                if (!ok.any { it }) lines += "  ${g["id"]!!.jsonPrimitive.content} none of ${items.size} shown hold the answer: ${items.first().sentence.take(110)}"
+            }
+            val n = answerable.size; val nn = qs.size - n
+            lines.forEach(::println)
+            println("SHOW3 $set/$label: answer in passage #1: $rightTop1/$n, in any of the ${nShow} shown: $rightAny/$n; passages shown ${shownTotal} of which ${shownNoise} don't hold the answer; 'Direct match' labels: $directRight right, $directWrong wrong; not-in-doc questions with passages shown: $notInDocShown/$nn (labelled direct: $notInDocDirect); nothing shown: $nothing")
+            l.close()
+        }
+    }
+
+    // ---------- 7. Different wording: does adding synonyms help search find the passage? ----------
+    if ("7" in stages) {
+        val syn = mapOf("exile" to "exile banished banishment forest", "kill" to "kill slew slain slay", "win" to "win won obtained")
+        for ((label, e) in listOf("keywords" to null, "keywords+meaning" to emb)) {
+            val l = lib("s7-$label", e); ram.forEach { l.ingest(l.add(it), it) }
+            for (g in gold("gold_ramayana.jsonl").filter { g -> syn.keys.any { it in g["question"]!!.jsonPrimitive.content.lowercase() } }) {
+                val q = g["question"]!!.jsonPrimitive.content; val m = must(g)
+                val q2 = syn.entries.fold(q) { acc, (k, v) -> Regex("\\b$k\\w*", RegexOption.IGNORE_CASE).replace(acc, v) }
+                fun rank(x: String) = l.searchPassages(x, 60).indexOfFirst { holds(it.text, m) }.let { if (it < 0) ">60" else "${it + 1}" }
+                println("SYN $label ${g["id"]!!.jsonPrimitive.content}: \"$q\" rank ${rank(q)} -> with synonyms rank ${rank(q2)}")
+            }
+            l.close()
+        }
+    }
 }
