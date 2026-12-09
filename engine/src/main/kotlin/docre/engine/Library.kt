@@ -15,6 +15,8 @@ class Library(
     private val pdf: PdfReader? = null,
     /** Optional meaning-based search. Without it, search is keywords only. */
     private val embedder: (() -> Embedder?)? = null,
+    /** Optional small answer-finder. When set, text questions use it instead of [llm]. */
+    private val spans: (() -> SpanAnswerer?)? = null,
 ) {
     companion object {
         const val MAX_DOCS = 20
@@ -129,11 +131,12 @@ class Library(
         if (MATHS.containsMatchIn(question) || hits.isEmpty()) docs.filter { it.hasTables }.take(3).forEach { candidates += it.id }
         if (candidates.isEmpty()) return listOf(AnswerCard("Your documents", Status.NOT_FOUND, "", missing = "None of your documents mention this."))
 
-        val model = llm()
+        val model by lazy { llm() }
+        val finder = spans?.invoke()
         val cards = candidates.mapNotNull { id -> docs.find { it.id == id } }.map { doc ->
             val docHits = hits.filter { it.chunk.docId == doc.id }.take(5).map { it.chunk }
             val tableCard = if (doc.hasTables) answerFromTables(model, doc, question, prevText) else null
-            tableCard ?: TextAnswerer(model).answer(doc.name, question, docHits, prevText)
+            tableCard ?: finder?.answer(doc.name, question, docHits) ?: TextAnswerer(model).answer(doc.name, question, docHits, prevText)
         }
         val answered = cards.filter { it.status != Status.NOT_FOUND }
         return answered.ifEmpty { listOf(cards.first().copy(docName = if (cards.size == 1) cards[0].docName else "Your documents")) }

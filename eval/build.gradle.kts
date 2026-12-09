@@ -16,6 +16,15 @@ dependencies {
     implementation(project(":engine"))
     implementation("org.xerial:sqlite-jdbc:3.50.3.0")
     implementation("org.apache.pdfbox:pdfbox:2.0.32")
+    implementation("com.microsoft.onnxruntime:onnxruntime:1.22.0")
 }
 
 application { mainClass.set("docre.eval.MainKt") }
+
+// Second entry point: the answer-finder test (search + small extractive model, no language model).
+tasks.register<JavaExec>("readerEval") {
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("docre.eval.ReaderEvalKt")
+    args = (project.findProperty("readerArgs") as String? ?: "").split(" ").filter { it.isNotBlank() }
+    environment(System.getenv())
+}
