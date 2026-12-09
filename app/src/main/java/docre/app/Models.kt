@@ -29,6 +29,21 @@ object Models {
         "bge-small-en-v1.5-q8_0.gguf", 36_685_152,
     )
 
+    /**
+     * The answer-finder used by chat (deepset bert-base-uncased-squad2, CC-BY-4.0, int8 ONNX by onnx-community)
+     * and its word list. About 110 MB, downloaded once.
+     */
+    val reader = ModelChoice(
+        "reader", "Answer-finder (110 MB)", "Finds the words in your document that answer a question.",
+        "https://huggingface.co/onnx-community/bert-base-uncased-squad2-ONNX/resolve/main/onnx/model_int8.onnx",
+        "bert-uncased-squad2-int8.onnx", 110_075_318,
+    )
+    val readerVocab = ModelChoice(
+        "reader-vocab", "Answer-finder word list", "",
+        "https://huggingface.co/onnx-community/bert-base-uncased-squad2-ONNX/resolve/main/vocab.txt",
+        "bert-uncased-squad2-vocab.txt", 231_508,
+    )
+
     fun dir(ctx: Context) = File(ctx.getExternalFilesDir(null), "models").apply { mkdirs() }
     fun file(ctx: Context, m: ModelChoice) = File(dir(ctx), m.fileName)
     fun isReady(ctx: Context, m: ModelChoice) = file(ctx, m).length() == m.bytes

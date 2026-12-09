@@ -151,6 +151,38 @@ class Library(
     }
 
     /**
+     * The chat answer layer: one reply for [question] with up to 3 of the documents' own passages
+     * (see [ChatAnswerer]). [previousQuestion] lets follow-ups like "and his brother?" reuse the last topic.
+     * Documents with more than [bookPassages] passages are left to the cloud reading; documents still
+     * being read are named in the reply.
+     */
+    fun chat(question: String, previousQuestion: String?, answerer: ChatAnswerer, perDoc: Int = 8): ChatReply {
+        SmallTalk.reply(question)?.let { return ChatReply(ReplyKind.SMALL_TALK, it) }
+        val all = documents()
+        val docs = all.filter { it.status == READY }
+        val reading = all.filter { it.status == INGESTING }.map { it.name }
+        if (all.isEmpty()) return ChatReply(ReplyKind.NO_DOCUMENTS, "Add a document first, then ask me about it.")
+        val followUp = previousQuestion != null && isFollowUp(question)
+        val asked = if (followUp) resolvePronouns(question, previousQuestion!!) ?: question else question
+        val searchText = if (followUp && asked == question && Text.terms(question).size < 6) "$question $previousQuestion" else asked
+        val hits = index.search(searchText, null, limit = 60)
+        val understand = PartResult("4 search", hits.isNotEmpty(), "${hits.size} passages hold some of the key words")
+        // Same rule as [ask]: documents whose best passage is close to the overall best.
+        val bestByDoc = hits.groupBy { it.chunk.docId }.mapValues { (_, h) -> h.maxOf { it.score } }
+        val top = bestByDoc.values.maxOrNull() ?: 0.0
+        val candidates = bestByDoc.entries.sortedByDescending { it.value }.filter { it.value >= 0.6 * top }.take(3).map { it.key }
+        val byDoc = linkedMapOf<String, List<Chunk>>()
+        val books = mutableListOf<String>()
+        for (id in candidates) {
+            val doc = docs.find { it.id == id } ?: continue
+            if ((passageCount[id] ?: 0) > bookPassages) { books += doc.name; continue }
+            byDoc[doc.name] = hits.filter { it.chunk.docId == id }.take(perDoc).map { it.chunk }
+        }
+        val reply = answerer.reply(asked, byDoc, books, reading)
+        return reply.copy(parts = listOf(understand) + reply.parts)
+    }
+
+    /**
      * When nothing was found but some documents are still being read, say so instead of
      * "not in the document": the answer may be in a document that is not ready yet.
      */
@@ -164,6 +196,27 @@ class Library(
     fun searchPassages(question: String, limit: Int = 60): List<Chunk> {
         val qVec = if (index.hasVectors) embedder?.invoke()?.let { e -> e.embed(e.queryPrefix + question) } else null
         return index.search(question, qVec, limit = limit).map { it.chunk }
+    }
+
+    /**
+     * "What is his dream?" after "Who is Zoro?" becomes "What is Zoro's dream?". Uses the last name (capitalised
+     * words) in the previous question; returns null when there is no name or no he/she/his/her/him to replace.
+     */
+    fun resolvePronouns(question: String, previous: String): String? {
+        val words = Regex("[A-Za-z][A-Za-z.'’-]*").findAll(previous).toList().drop(1)
+        val names = mutableListOf<String>(); var cur = mutableListOf<String>()
+        for (w in words) {
+            val v = w.value.removeSuffix("'s").removeSuffix("’s")
+            if (v[0].isUpperCase()) cur += v else { if (cur.isNotEmpty()) names += cur.joinToString(" "); cur = mutableListOf() }
+        }
+        if (cur.isNotEmpty()) names += cur.joinToString(" ")
+        val name = names.lastOrNull() ?: return null
+        var changed = false
+        val out = Regex("\\b(his|her|he|she|him)\\b", RegexOption.IGNORE_CASE).replace(question) { m ->
+            changed = true
+            if (m.value.lowercase() in setOf("his", "her")) "$name's" else name
+        }
+        return if (changed) out else null
     }
 
     /** "And how much stock of it is left?" refers back; "Who is Rama?" does not. */

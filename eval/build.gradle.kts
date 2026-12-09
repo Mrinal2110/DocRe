@@ -37,3 +37,13 @@ tasks.register<JavaExec>("componentEval") {
     args((project.findProperty("componentArgs") as String? ?: "").split(" ").filter { it.isNotBlank() })
     jvmArgs("-Xmx3g")
 }
+
+tasks.register<JavaExec>("chatEval") {
+    group = "verification"
+    description = "Scores the chat answer layer part by part (needs the reader ONNX model and its vocab)."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("docre.eval.ChatEvalKt")
+    args((project.findProperty("chatArgs") as String? ?: "").split(" ").filter { it.isNotBlank() })
+    environment(System.getenv())
+    jvmArgs("-Xmx3g")
+}
