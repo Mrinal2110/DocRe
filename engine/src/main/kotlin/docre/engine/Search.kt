@@ -74,8 +74,39 @@ class Bm25(private val chunks: List<Chunk>, private val k1: Double = 1.2, privat
 
     data class Hit(val chunk: Chunk, val score: Double)
 
+    /**
+     * Names are spelled differently across translations (Dasharatha / Dacaratha, Kausalya / Kaucalya).
+     * A question word that never appears in the library is replaced by the closest spellings that do.
+     */
+    fun expand(terms: List<String>): List<String> = terms.flatMap { t ->
+        if (t in df || t.length < 5 || t.any { it.isDigit() }) return@flatMap listOf(t)
+        val maxDist = if (t.length >= 8) 2 else 1
+        df.keys.asSequence()
+            .filter { kotlin.math.abs(it.length - t.length) <= maxDist && it[0] == t[0] }
+            .map { it to editDistance(t, it, maxDist) }
+            .filter { it.second <= maxDist }
+            .sortedWith(compareBy({ it.second }, { -(df[it.first] ?: 0) }))
+            .take(2).map { it.first }.toList()
+            .ifEmpty { listOf(t) }
+    }
+
+    private fun editDistance(a: String, b: String, cap: Int): Int {
+        var prev = IntArray(b.length + 1) { it }
+        for (i in 1..a.length) {
+            val cur = IntArray(b.length + 1); cur[0] = i
+            var rowMin = cur[0]
+            for (j in 1..b.length) {
+                cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + if (a[i - 1] == b[j - 1]) 0 else 1)
+                rowMin = minOf(rowMin, cur[j])
+            }
+            if (rowMin > cap) return cap + 1
+            prev = cur
+        }
+        return prev[b.length]
+    }
+
     fun search(query: String, limit: Int = 20, docIds: Set<Long>? = null): List<Hit> {
-        val q = Text.terms(query).distinct()
+        val q = expand(Text.terms(query).distinct()).distinct()
         if (q.isEmpty()) return emptyList()
         val n = chunks.size
         val hits = mutableListOf<Hit>()

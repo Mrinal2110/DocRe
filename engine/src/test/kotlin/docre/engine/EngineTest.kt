@@ -34,7 +34,7 @@ class EngineTest {
     @Test fun goldMathsIsExactFromStoredTables() {
         val db = JdbcDb(File(tmp.root, "t.db").path, false)
         val info = Tables.write(db, Parsers.parseXlsx(resource("inventory_synthetic.xlsx")))
-        assertEquals(listOf("products", "weekly_sales"), info.map { it.name })
+        assertEquals(listOf("products", "weekly_sales_with_products"), info.map { it.name })
         fun one(sql: String) = db.query(sql).rows[0][0]
         fun col(sql: String) = db.query(sql).rows.map { it[0] }
         assertEquals(30L, one("SELECT COUNT(*) FROM products"))
@@ -47,7 +47,7 @@ class EngineTest {
         assertEquals("31.8", Tables.fmt(one("SELECT ROUND((unit_price - unit_cost) / unit_price * 100, 1) FROM products WHERE product = 'Paneer 200g'")))
         assertEquals(105L, one("SELECT stock_on_hand FROM products WHERE product = 'paneer 200g'"))
         val schema = Tables.describe(db, info)
-        assertTrue(schema, schema.contains("JOIN: products and weekly_sales share column sku"))
+        assertTrue(schema, schema.contains("TABLE weekly_sales_with_products"))
         assertTrue(schema, schema.contains("values: 'Beverages', 'Snacks', 'Dairy', 'Household', 'Personal Care'"))
     }
 
@@ -56,8 +56,8 @@ class EngineTest {
     @Test fun tableQuestionEndToEnd() {
         val llm = FakeLlm { _, user ->
             when {
-                "total profit" in user -> """{"answerable": true, "sql": "SELECT ROUND(SUM(s.units_sold * (p.unit_price - p.unit_cost)), 2) AS total_profit FROM weekly_sales s JOIN products p ON p.sku = s.sku", "assumption": "Profit = units sold x (unit price - unit cost), both weeks"}"""
-                "supplier" in user -> """{"answerable": false}"""
+                "total profit" in user -> """{"table": "weekly_sales_with_products", "calculate": "sum", "of": "units_sold * (unit_price - unit_cost)", "filters": [], "group_by": "", "order": "none", "limit": 0, "assumption": "Profit = units sold x (unit price - unit cost), both weeks"}"""
+                "supplier" in user -> """{"table": "NONE", "assumption": "No supplier column"}"""
                 else -> """{"status": "not_found", "answer": "", "sources": []}"""
             }
         }
@@ -65,11 +65,25 @@ class EngineTest {
         val f = resource("inventory_synthetic.xlsx")
         lib.ingest(lib.add(f), f)
         val profit = lib.ask(gold("inv-03")["question"]!!.jsonPrimitive.content).single()
-        assertEquals(Status.FOUND, profit.status)
-        assertEquals("Total profit: 93145.86", profit.answer)
+        assertEquals(Status.INFERRED, profit.status) // a formula the model chose
+        assertTrue(profit.answer, profit.answer.endsWith(": 93145.86"))
         assertTrue(profit.howWorkedOut!!.contains("Assumption: Profit"))
         val supplier = lib.ask(gold("inv-09")["question"]!!.jsonPrimitive.content).single()
         assertEquals(Status.NOT_FOUND, supplier.status)
+    }
+
+    @Test fun planCompilesToSqlWithColumnComparisonsAndLatest() {
+        val db = JdbcDb(File(tmp.root, "p.db").path, false)
+        val info = Tables.write(db, Parsers.parseXlsx(resource("inventory_synthetic.xlsx")))
+        val products = info.first { it.name == "products" }
+        val sales = info.first { it.name == "weekly_sales_with_products" }
+        val low = TableAnswerer.Plan(products, "list", "product", listOf(Triple("stock_on_hand", "<=", "reorder_level")), null, "none", 0, "")
+        val (sql, args) = TableAnswerer(FakeLlm { _, _ -> "" }).compile(low)
+        assertEquals(listOf("Detergent 1kg", "Ghee 500ml", "Oat Cookies 300g"), db.query(sql, args).rows.map { it[0] })
+        val latest = TableAnswerer.Plan(sales, "sum", "units_sold", listOf(Triple("category", "=", "dairy"), Triple("week", "=", "latest")), null, "none", 0, "")
+        val (sql2, args2) = TableAnswerer(FakeLlm { _, _ -> "" }).compile(latest)
+        assertEquals(102L, db.query(sql2, args2).rows[0][0])
+        assertTrue(TableAnswerer.grammar(info).contains("c0 ::= \"sku\" | \"product\""))
     }
 
     @Test fun badSqlFallsBackAndWritesAreBlocked() {
@@ -163,5 +177,11 @@ class EngineTest {
         assertEquals("Employees get 20 days.", d.blocks[1].text)
         assertEquals("Section \"Leave Policy\", paragraph 2", d.blocks[1].location)
         assertEquals("Grade | Days", d.blocks[2].text)
+    }
+
+    @Test fun searchMatchesOtherSpellingsOfNames() {
+        val chunks = listOf(Chunk(1, 1, "King Dacaratha ruled Ayodhya with Kaucalya.", "P1"), Chunk(2, 1, "The forest was dark.", "P2"))
+        val hits = Bm25(chunks).search("Who is Dasharatha's wife Kausalya?")
+        assertEquals(1L, hits.first().chunk.id)
     }
 }

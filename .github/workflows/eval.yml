@@ -8,15 +8,17 @@ on:
 jobs:
   eval:
     runs-on: ubuntu-latest
-    timeout-minutes: 120
+    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: qwen35-0.8b
-            url: https://huggingface.co/unsloth/Qwen3.5-0.8B-GGUF/resolve/main/Qwen3.5-0.8B-Q4_K_M.gguf
+            file: Qwen3.5-0.8B-Q4_K_M.gguf
           - name: qwen35-2b
-            url: https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/main/Qwen3.5-2B-Q4_K_M.gguf
+            file: Qwen3.5-2B-Q4_K_M.gguf
+          - name: qwen35-4b
+            file: Qwen3.5-4B-Q4_K_M.gguf
     steps:
       - uses: actions/checkout@v4
         with:
@@ -30,10 +32,15 @@ jobs:
         with:
           path: models
           key: model-${{ matrix.name }}
-      - name: Download model
+      - name: Download model (from this repo's "models" release, a mirror of Hugging Face)
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           mkdir -p models
-          [ -s models/${{ matrix.name }}.gguf ] || curl -fsSL -o models/${{ matrix.name }}.gguf "${{ matrix.url }}"
+          if [ ! -s models/${{ matrix.name }}.gguf ]; then
+            gh release download models --repo "$GITHUB_REPOSITORY" --pattern "${{ matrix.file }}*" --dir dl
+            cat dl/* > models/${{ matrix.name }}.gguf && rm -rf dl
+          fi
           ls -la models
       - name: Fetch Ramayana texts (Project Gutenberg, public domain)
         run: |

@@ -36,6 +36,38 @@ object Tables {
 
     fun write(db: Db, tables: List<Table>): List<TableInfo> {
         db.exec("CREATE TABLE IF NOT EXISTS _columns (table_name TEXT, sheet TEXT, row_count INTEGER, ord INTEGER, column_name TEXT, header TEXT, type TEXT)")
+        val stored = writeTables(db, tables)
+        return combine(db, stored)
+    }
+
+    /**
+     * Small models write poor joins, so lookup sheets are pre-joined: when sheet A and sheet B share a
+     * column that is unique in B (like SKU in a product list), a view "a_with_b" adds B's columns to A.
+     * The model then sees the view instead of A, and queries one table.
+     */
+    private fun combine(db: Db, tables: List<TableInfo>): List<TableInfo> {
+        val out = tables.toMutableList()
+        for (a in tables) for (b in tables) {
+            if (a === b) continue
+            val key = a.columns.map { it.name }.firstOrNull { k -> b.columns.any { it.name == k } && isUniqueKey(db, b.name, k) && !isUniqueKey(db, a.name, k) } ?: continue
+            if (out.any { it.name.startsWith("${a.name}_with_") }) continue
+            val extra = b.columns.filter { c -> a.columns.none { it.name == c.name } }
+            val view = "${a.name}_with_${b.name}"
+            db.exec("CREATE VIEW \"$view\" AS SELECT a.*${extra.joinToString("") { ", b.\"${it.name}\"" }} FROM \"${a.name}\" a LEFT JOIN \"${b.name}\" b ON a.\"$key\" = b.\"$key\"")
+            val cols = a.columns + extra
+            cols.forEachIndexed { i, c -> db.exec("INSERT INTO _columns VALUES (?,?,?,?,?,?,?)", listOf(view, "${a.sheet} + ${b.sheet}", a.rowCount, i, c.name, c.header, c.type)) }
+            db.exec("INSERT INTO _columns VALUES (?,?,?,?,?,?,?)", listOf(a.name, a.sheet, a.rowCount, -1, "_hidden", "", ""))
+            out[out.indexOfFirst { it.name == a.name }] = TableInfo(view, "${a.sheet} + ${b.sheet}", a.rowCount, cols)
+        }
+        return out
+    }
+
+    private fun isUniqueKey(db: Db, table: String, col: String): Boolean {
+        val r = db.query("SELECT COUNT(*), COUNT(DISTINCT \"$col\"), COUNT(\"$col\") FROM \"$table\"").rows[0]
+        return r[0] == r[1] && r[0] == r[2] && (r[0] as Long) > 0
+    }
+
+    private fun writeTables(db: Db, tables: List<Table>): List<TableInfo> {
         val usedTables = mutableSetOf("_columns")
         return tables.filter { it.rows.isNotEmpty() }.map { t ->
             val tName = sqlName(t.name, usedTables).also { usedTables += it }
@@ -73,7 +105,9 @@ object Tables {
     }
 
     fun read(db: Db): List<TableInfo> {
-        val rows = db.query("SELECT table_name, sheet, row_count, column_name, header, type FROM _columns ORDER BY rowid").rows
+        val all = db.query("SELECT table_name, sheet, row_count, column_name, header, type FROM _columns ORDER BY rowid").rows
+        val hidden = all.filter { it[3] == "_hidden" }.map { it[0] }.toSet()
+        val rows = all.filter { it[0] !in hidden && it[3] != "_hidden" }
         return rows.groupBy { it[0] as String }.map { (name, cs) ->
             TableInfo(name, cs[0][1] as String, (cs[0][2] as Long).toInt(), cs.map { ColumnInfo(it[3] as String, it[4] as String, it[5] as String) })
         }
@@ -87,8 +121,8 @@ object Tables {
                 append("  ${c.name} ${c.type}")
                 if (c.header != c.name) append("  -- \"${c.header}\"")
                 if (c.type == "TEXT") {
-                    val distinct = db.query("SELECT DISTINCT \"${c.name}\" FROM \"${t.name}\" WHERE \"${c.name}\" IS NOT NULL LIMIT 13").rows.map { it[0].toString() }
-                    if (distinct.size <= 12) append("  values: ${distinct.joinToString(", ") { "'$it'" }}")
+                    val distinct = db.query("SELECT DISTINCT \"${c.name}\" FROM \"${t.name}\" WHERE \"${c.name}\" IS NOT NULL LIMIT 41").rows.map { it[0].toString() }
+                    if (distinct.size <= 40 && distinct.sumOf { it.length } < 800) append("  values: ${distinct.joinToString(", ") { "'$it'" }}")
                     else append("  e.g. ${distinct.take(3).joinToString(", ") { "'$it'" }}")
                 } else {
                     val mm = db.query("SELECT MIN(\"${c.name}\"), MAX(\"${c.name}\") FROM \"${t.name}\"").rows[0]
@@ -98,7 +132,7 @@ object Tables {
             }
         }
         val shared = tables.flatMap { t -> t.columns.map { it.name to t.name } }.groupBy({ it.first }, { it.second }).filter { it.value.size > 1 }
-        for ((col, ts) in shared) append("JOIN: ${ts.joinToString(" and ")} share column $col\n")
+        for ((col, ts) in shared) append("JOIN: ${ts.joinToString(" and ")} share column $col (prefer a combined _with_ table)\n")
     }
 
     fun fmt(v: Any?): String = when (v) {
