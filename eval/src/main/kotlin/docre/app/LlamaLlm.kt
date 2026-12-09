@@ -17,6 +17,9 @@ object LlamaLlm : Llm {
         return object : Embedder { override fun embed(text: String) = nativeEmbed(text) }
     }
 
+    /** Loads the native bridge without a chat model (enough for the embedder). */
+    fun loadLibrary(libFile: String) { System.load(libFile); nativeInit("") }
+
     fun load(libFile: String, modelPath: String, threads: Int) {
         System.load(libFile)
         nativeInit("")

@@ -23,6 +23,7 @@ class Library(
         const val READY = "ready"
         const val INGESTING = "ingesting"
         const val FAILED = "failed"
+        const val STILL_READING = "Still reading this document. Ask again in a moment."
         private val MATHS = Regex("\\b(total|sum|average|mean|count|how many|how much|highest|lowest|most|least|max|maximum|min|minimum|profit|revenue|sales|sold|compare|percent|percentage|margin|stock|price|cost|rank|top)\\b", RegexOption.IGNORE_CASE)
     }
 
@@ -117,7 +118,7 @@ class Library(
      */
     fun ask(question: String, previous: Pair<String, String>? = null): List<AnswerCard> {
         val docs = documents().filter { it.status == READY }
-        if (docs.isEmpty()) return listOf(AnswerCard("Your documents", Status.NOT_FOUND, "", missing = "Add a document first."))
+        if (docs.isEmpty()) return stillReading() ?: listOf(AnswerCard("Your documents", Status.NOT_FOUND, "", missing = "Add a document first."))
         val previous = previous?.takeIf { isFollowUp(question) }
         val prevText = previous?.let { "Q: ${it.first} A: ${it.second.take(300)}" }
         val searchText = if (previous != null && Text.terms(question).size < 6) "$question ${previous.first}" else question
@@ -129,7 +130,7 @@ class Library(
         val candidates = linkedSetOf<Long>()
         bestByDoc.entries.sortedByDescending { it.value }.filter { it.value >= 0.6 * top }.take(3).forEach { candidates += it.key }
         if (MATHS.containsMatchIn(question) || hits.isEmpty()) docs.filter { it.hasTables }.take(3).forEach { candidates += it.id }
-        if (candidates.isEmpty()) return listOf(AnswerCard("Your documents", Status.NOT_FOUND, "", missing = "None of your documents mention this."))
+        if (candidates.isEmpty()) return stillReading() ?: listOf(AnswerCard("Your documents", Status.NOT_FOUND, "", missing = "None of your documents mention this."))
 
         val model by lazy { llm() }
         val finder = spans?.invoke()
@@ -139,7 +140,23 @@ class Library(
             tableCard ?: finder?.answer(doc.name, question, docHits) ?: TextAnswerer(model).answer(doc.name, question, docHits, prevText)
         }
         val answered = cards.filter { it.status != Status.NOT_FOUND }
-        return answered.ifEmpty { listOf(cards.first().copy(docName = if (cards.size == 1) cards[0].docName else "Your documents")) }
+        return answered.ifEmpty { stillReading() ?: listOf(cards.first().copy(docName = if (cards.size == 1) cards[0].docName else "Your documents")) }
+    }
+
+    /**
+     * When nothing was found but some documents are still being read, say so instead of
+     * "not in the document": the answer may be in a document that is not ready yet.
+     */
+    private fun stillReading(): List<AnswerCard>? {
+        val busy = documents().filter { it.status == INGESTING }
+        if (busy.isEmpty()) return null
+        return listOf(AnswerCard(busy.joinToString(", ") { it.name }, Status.NOT_FOUND, "", missing = STILL_READING))
+    }
+
+    /** The passages search returns for [question], best first (used by tests of the search stage). */
+    fun searchPassages(question: String, limit: Int = 60): List<Chunk> {
+        val qVec = if (index.hasVectors) embedder?.invoke()?.let { e -> e.embed(e.queryPrefix + question) } else null
+        return index.search(question, qVec, limit = limit).map { it.chunk }
     }
 
     /** "And how much stock of it is left?" refers back; "Who is Rama?" does not. */

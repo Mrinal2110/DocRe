@@ -28,3 +28,12 @@ tasks.register<JavaExec>("readerEval") {
     args = (project.findProperty("readerArgs") as String? ?: "").split(" ").filter { it.isNotBlank() }
     environment(System.getenv())
 }
+
+tasks.register<JavaExec>("componentEval") {
+    group = "verification"
+    description = "Tests each answer stage separately (needs a reader ONNX model, the native bridge and an embedding model)."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("docre.eval.ComponentEvalKt")
+    args((project.findProperty("componentArgs") as String? ?: "").split(" ").filter { it.isNotBlank() })
+    jvmArgs("-Xmx3g")
+}
