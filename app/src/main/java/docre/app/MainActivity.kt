@@ -54,11 +54,6 @@ import java.io.File
  * or exactly "Not Provided in Docs". Plain Android views keep the app small and easy to change.
  */
 class MainActivity : AppCompatActivity() {
-    companion object {
-        /** Documents longer than this many passages (about 30 pages) are answered from the cloud reading, not the phone. */
-        const val BOOK_PASSAGES = 120
-    }
-
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val ingestLock = Mutex()
     private lateinit var library: Library
@@ -84,7 +79,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         // Keyword search only: on short documents it found the answer passage for 36 of 36 test questions,
         // and mixing in meaning search made the ranking worse (component test, 9 Dec).
-        library = Library(File(filesDir, "library"), AndroidDb.factory, { LlamaLlm }, PdfBoxReader(this), null, null, BOOK_PASSAGES)
+        library = Library(File(filesDir, "library"), AndroidDb.factory, { LlamaLlm }, PdfBoxReader(this), null, null, Library.BOOK_PASSAGES)
         setContentView(buildUi())
         refreshModel(); refreshDocs()
         resumeDownloadWatch()
@@ -122,7 +117,7 @@ class MainActivity : AppCompatActivity() {
 
         docHeader = text("2. Documents", 19f, true).apply { setPadding(0, dp(16), 0, dp(4)) }
         col.addView(docHeader)
-        col.addView(text("Word (.docx), text and text-based PDF. English only for now. Up to about 30 pages are answered on the phone.", 13f))
+        col.addView(text("Word (.docx), text and text-based PDF. English only for now. Up to ${Library.BOOK_PAGES} pages are answered on the phone; longer ones by a one-time online reading.", 13f))
         col.addView(button("Add document") {
             startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                 addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"; putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)

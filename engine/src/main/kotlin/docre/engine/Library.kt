@@ -25,6 +25,13 @@ class Library(
         const val READY = "ready"
         const val INGESTING = "ingesting"
         const val FAILED = "failed"
+        /**
+         * The one setting for "book": documents longer than this many pages are answered from the cloud's
+         * one-time reading, never by the phone. A page is about [PASSAGES_PER_PAGE] search passages.
+         */
+        const val BOOK_PAGES = 20
+        const val PASSAGES_PER_PAGE = 4
+        const val BOOK_PASSAGES = BOOK_PAGES * PASSAGES_PER_PAGE
         const val STILL_READING = "Still reading this document. Ask again in a moment."
         private val MATHS = Regex("\\b(total|sum|average|mean|count|how many|how much|highest|lowest|most|least|max|maximum|min|minimum|profit|revenue|sales|sold|compare|percent|percentage|margin|stock|price|cost|rank|top)\\b", RegexOption.IGNORE_CASE)
     }

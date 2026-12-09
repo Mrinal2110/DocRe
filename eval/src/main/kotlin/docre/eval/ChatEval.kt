@@ -30,7 +30,7 @@ fun main(args: Array<String>) {
     val reader = ExtractiveReader(WordPiece(File(args[1]).readLines(), lowercase = System.getenv("UNCASED") == "1"), OnnxQaNet(args[0]))
     val chat = ChatAnswerer(reader)
     val data = File(args[2]); val out = File(args[3]).apply { mkdirs() }
-    val bookPassages = 120
+    val bookPassages = Library.BOOK_PASSAGES
     val noLlm = object : Llm { override fun complete(system: String, user: String, grammar: String?, maxTokens: Int) = error("no language model") }
     fun lib(name: String) = Library(File(out, name).apply { deleteRecursively() }, DbFactory { p, ro -> JdbcDb(p, ro) },
         { noLlm }, PdfBoxDesktop, null, null, bookPassages)
