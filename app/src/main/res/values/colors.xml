@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="red">#C62828</color>
+    <color name="red_dark">#8E0000</color>
+    <color name="red_soft">#FCE8E6</color>
+    <color name="off_white">#FAF7F2</color>
+    <color name="card">#FFFFFF</color>
+    <color name="ink">#211A1A</color>
+    <color name="ink_soft">#6E6262</color>
+    <color name="line">#EAE3DC</color>
+    <color name="highlight">#FFE9A8</color>
+</resources>

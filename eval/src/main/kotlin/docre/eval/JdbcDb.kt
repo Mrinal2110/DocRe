@@ -2,7 +2,6 @@ package docre.eval
 
 import docre.engine.Db
 import docre.engine.DbFactory
-import docre.engine.Llm
 import docre.engine.QueryResult
 
 import org.sqlite.SQLiteConfig

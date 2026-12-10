@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.DocRe" parent="Theme.Material3.Light.NoActionBar">
+        <item name="colorPrimary">@color/red</item>
+        <item name="colorOnPrimary">@android:color/white</item>
+        <item name="colorPrimaryContainer">@color/red_soft</item>
+        <item name="colorOnPrimaryContainer">@color/red_dark</item>
+        <item name="colorSecondaryContainer">@color/red_soft</item>
+        <item name="colorOnSecondaryContainer">@color/red_dark</item>
+        <item name="colorSurface">@color/off_white</item>
+        <item name="colorSurfaceContainer">@color/card</item>
+        <item name="colorOnSurface">@color/ink</item>
+        <item name="android:colorBackground">@color/off_white</item>
+        <item name="android:statusBarColor">@color/off_white</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">@color/card</item>
+        <item name="android:windowLightNavigationBar">true</item>
+    </style>
+</resources>

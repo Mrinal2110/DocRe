@@ -33,12 +33,3 @@ class JdbcDb(path: String, readOnly: Boolean) : Db {
 }
 
 val jdbcFactory = DbFactory { path, ro -> JdbcDb(path, ro) }
-
-/** Replies with canned JSON chosen by a matcher on the prompt. Records the prompts it saw. */
-class FakeLlm(private val reply: (system: String, user: String) -> String) : Llm {
-    val prompts = mutableListOf<String>()
-    override fun complete(system: String, user: String, grammar: String?, maxTokens: Int): String {
-        prompts += user
-        return reply(system, user)
-    }
-}

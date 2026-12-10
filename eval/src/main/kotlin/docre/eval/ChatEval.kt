@@ -5,7 +5,6 @@ import docre.engine.ChatReply
 import docre.engine.DbFactory
 import docre.engine.ExtractiveReader
 import docre.engine.Library
-import docre.engine.Llm
 import docre.engine.Match
 import docre.engine.ReplyKind
 import docre.engine.WordPiece
@@ -30,10 +29,7 @@ fun main(args: Array<String>) {
     val reader = ExtractiveReader(WordPiece(File(args[1]).readLines(), lowercase = System.getenv("UNCASED") == "1"), OnnxQaNet(args[0]))
     val chat = ChatAnswerer(reader)
     val data = File(args[2]); val out = File(args[3]).apply { mkdirs() }
-    val bookPassages = Library.BOOK_PASSAGES
-    val noLlm = object : Llm { override fun complete(system: String, user: String, grammar: String?, maxTokens: Int) = error("no language model") }
-    fun lib(name: String) = Library(File(out, name).apply { deleteRecursively() }, DbFactory { p, ro -> JdbcDb(p, ro) },
-        { noLlm }, PdfBoxDesktop, null, null, bookPassages)
+    fun lib(name: String) = Library(File(out, name).apply { deleteRecursively() }, DbFactory { p, ro -> JdbcDb(p, ro) }, PdfBoxDesktop)
     fun gold(f: String) = File(data, f).readLines().filter { it.isNotBlank() }.map { Json.parseToJsonElement(it).jsonObject }
     fun must(g: JsonObject) = g["must"]?.jsonArray?.map { it.jsonPrimitive.content } ?: emptyList()
     fun holds(text: String, m: List<String>) = m.isNotEmpty() && m.all { alt -> alt.split("|").any { Regex("\\b" + Regex.escape(it), RegexOption.IGNORE_CASE).containsMatchIn(text) } }
@@ -44,8 +40,8 @@ fun main(args: Array<String>) {
     fun say(s: String) { println(s); log.appendLine(s) }
 
     fun show(r: ChatReply) = when (r.kind) {
-        ReplyKind.FOUND -> r.passages.joinToString(" || ") { "[${it.match.label}] ${it.text.take(90)}" }
-        else -> r.text
+        ReplyKind.FOUND -> r.passages.joinToString(" || ") { "[${it.match.label} ${it.ref.label()}] ${it.text.take(90)}" }
+        else -> r.text + r.pointers.joinToString("") { " | look at ${it.ref.label()}: ${it.paragraph.take(60)}" }
     }
 
     // ---------- Short document (phone answers it) ----------
@@ -56,13 +52,15 @@ fun main(args: Array<String>) {
         val ans = qs.filter { inDoc(it) && must(it).isNotEmpty() }; val not = qs.filter { !inDoc(it) }
         var searchOk = 0; var finderOk = 0; var top1 = 0; var any = 0; var directRight = 0; var directWrong = 0
         var shownTotal = 0; var shownOff = 0; var verbatim = 0; var located = 0; var maxThree = true
+        var pointered = 0; var pointerNotInDoc = 0; var pointerRight = 0
         var notInDocClean = 0; var notInDocDirect = 0; var relatedOnly = 0
         val perQ = mutableListOf<String>()
         for (g in qs) {
             val q = g["question"]!!.jsonPrimitive.content; val m = must(g); val id = g["id"]!!.jsonPrimitive.content
             val r = l.chat(q, null, chat)
             if (r.passages.size > 3) maxThree = false
-            for (p in r.passages) { shownTotal++; if (chunks.any { p.text in it }) verbatim++; if (p.docName.isNotBlank() && p.location.isNotBlank()) located++ }
+            for (p in r.passages) { shownTotal++; if (chunks.any { p.text in it }) verbatim++; if (p.docName.isNotBlank() && p.ref.page != null && p.paragraph.contains(p.text)) located++ }
+            if (r.pointers.isNotEmpty()) { pointered++; if (!inDoc(g)) pointerNotInDoc++ else if (r.pointers.any { holds(it.paragraph, m) }) pointerRight++ }
             if (!inDoc(g)) {
                 if (r.kind == ReplyKind.NOT_PROVIDED) notInDocClean++
                 if (r.passages.any { it.match == Match.DIRECT }) notInDocDirect++
@@ -88,7 +86,8 @@ fun main(args: Array<String>) {
         say("PART 4 search:    answer passage among the 8 handed to chat: $searchOk/$n")
         say("PART 5 finder:    some pick sits in a sentence holding the answer: $finderOk/$n")
         say("PART 6 checker:   'Direct match' labels right $directRight, wrong $directWrong; not-in-doc questions answered 'Not Provided in Docs': $notInDocClean/${not.size} (any labelled Direct: $notInDocDirect)")
-        say("PART 7 presenter: $shownTotal passages shown, word for word $verbatim/$shownTotal, with document+page $located/$shownTotal, never more than 3: $maxThree")
+        say("PART 7 presenter: $shownTotal passages shown, word for word $verbatim/$shownTotal, with document+page+paragraph $located/$shownTotal, never more than 3: $maxThree")
+        say("GUIDANCE:         'Not Provided' replies with a look-here pointer: $pointered (pointer holds the answer: $pointerRight; on not-in-doc questions: $pointerNotInDoc)")
         say("PART 8 chat:      answer in passage #1 $top1/$n, in any shown $any/$n; shown passages without the answer $shownOff; replies with only Related matches $relatedOnly")
         l.close()
     }

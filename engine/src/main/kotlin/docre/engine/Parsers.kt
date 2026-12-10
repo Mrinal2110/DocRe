@@ -14,38 +14,50 @@ fun interface PdfReader {
     fun pages(file: File): List<String>
 }
 
+/** A spreadsheet or CSV sheet. Cells are raw strings. */
+data class Table(val name: String, val headers: List<String>, val rows: List<List<String>>)
+
+/**
+ * Part 1 (reading): turns a file into paragraphs, each with its page / section / paragraph number.
+ * Spreadsheet rows become one line of text each ("Product: Tea; Price: 40"), referenced by sheet and row.
+ */
 object Parsers {
     val supported = setOf("txt", "md", "csv", "tsv", "docx", "xlsx", "pdf")
 
-    fun parse(file: File, pdf: PdfReader?): ParsedDoc = when (file.extension.lowercase()) {
+    fun parse(file: File, pdf: PdfReader?): List<TextBlock> = when (file.extension.lowercase()) {
         "txt", "md" -> parseTxt(file.readText())
-        "csv", "tsv" -> ParsedDoc(emptyList(), listOf(parseCsv(file.readText(), file.nameWithoutExtension)))
+        "csv", "tsv" -> rowsAsText(listOf(parseCsv(file.readText(), file.nameWithoutExtension)))
         "docx" -> parseDocx(file)
-        "xlsx" -> ParsedDoc(emptyList(), parseXlsx(file))
+        "xlsx" -> rowsAsText(parseXlsx(file))
         "pdf" -> parsePdf(requireNotNull(pdf) { "PDF reading is not available" }.pages(file))
         else -> throw IllegalArgumentException("Unsupported file type: ${file.extension}")
     }
 
+    /** Number of pages for the "long document" rule: real pages for PDFs, about 500 words a page otherwise. */
+    fun pageCount(blocks: List<TextBlock>): Int =
+        blocks.mapNotNull { it.ref.page }.maxOrNull() ?: maxOf(1, blocks.sumOf { Text.words(it.text).size } / 500)
+
     // ---------- TXT ----------
 
-    fun parseTxt(text: String): ParsedDoc {
-        val paras = text.replace("\r\n", "\n").split(Regex("\n\\s*\n"))
-            .map { it.trim().replace(Regex("\\s*\n\\s*"), " ") }
-            .filter { it.isNotEmpty() }
-        return ParsedDoc(paras.mapIndexed { i, p -> TextBlock(p, "Paragraph ${i + 1}") }, emptyList())
-    }
+    fun parseTxt(text: String): List<TextBlock> = paragraphs(text).mapIndexed { i, p -> TextBlock(p, Ref(num = i + 1)) }
+
+    private fun paragraphs(text: String) = text.replace("\r\n", "\n").split(Regex("\n\\s*\n"))
+        .map { it.trim().replace(Regex("-\n(?=[a-z])"), "").replace(Regex("\\s*\n\\s*"), " ") }
+        .filter { it.isNotEmpty() }
 
     // ---------- PDF ----------
 
-    fun parsePdf(pages: List<String>): ParsedDoc {
-        val blocks = mutableListOf<TextBlock>()
-        pages.forEachIndexed { i, page ->
-            page.replace("\r\n", "\n").split(Regex("\n\\s*\n"))
-                .map { it.trim().replace(Regex("-\n(?=[a-z])"), "").replace(Regex("\\s*\n\\s*"), " ") }
-                .filter { it.isNotEmpty() }
-                .forEach { blocks += TextBlock(it, "Page ${i + 1}") }
+    fun parsePdf(pages: List<String>): List<TextBlock> = pages.flatMapIndexed { i, page ->
+        paragraphs(page).mapIndexed { j, p -> TextBlock(p, Ref(page = i + 1, num = j + 1)) }
+    }
+
+    // ---------- Spreadsheet rows ----------
+
+    fun rowsAsText(tables: List<Table>): List<TextBlock> = tables.flatMap { t ->
+        t.rows.mapIndexedNotNull { i, r ->
+            val line = t.headers.zip(r).filter { it.second.isNotBlank() }.joinToString("; ") { "${it.first}: ${it.second}" }
+            if (line.isBlank()) null else TextBlock(line, Ref(section = t.name, num = i + 2, unit = "Row"))
         }
-        return ParsedDoc(blocks, emptyList())
     }
 
     // ---------- CSV ----------
@@ -90,7 +102,7 @@ object Parsers {
 
     // ---------- DOCX ----------
 
-    fun parseDocx(file: File): ParsedDoc = ZipFile(file).use { zip ->
+    fun parseDocx(file: File): List<TextBlock> = ZipFile(file).use { zip ->
         val xml = zip.read("word/document.xml") ?: throw IllegalArgumentException("Not a Word document")
         val blocks = mutableListOf<TextBlock>()
         var heading: String? = null
@@ -126,19 +138,17 @@ object Parsers {
                             heading = text; paraNo = 0
                         }
                         paraNo++
-                        val loc = heading?.let { "Section \"${it.take(60)}\", paragraph $paraNo" } ?: "Paragraph $paraNo"
-                        blocks += TextBlock(text, loc)
+                        blocks += TextBlock(text, Ref(section = heading?.take(60), num = paraNo))
                     }
                     "tr" -> if (rowCells.isNotEmpty()) {
                         paraNo++
-                        val loc = heading?.let { "Section \"${it.take(60)}\", table row" } ?: "Table row"
-                        blocks += TextBlock(rowCells.joinToString(" | "), loc)
+                        blocks += TextBlock(rowCells.joinToString(" | "), Ref(section = heading?.take(60), num = paraNo))
                     }
                     "tbl" -> tableDepth--
                 }
             }
         })
-        ParsedDoc(blocks, emptyList())
+        blocks
     }
 
     // ---------- XLSX ----------

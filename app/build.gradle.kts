@@ -6,41 +6,14 @@ plugins {
 android {
     namespace = "docre.app"
     compileSdk = 36
-    ndkVersion = "29.0.13113456"
 
     defaultConfig {
         applicationId = "docre.app"
         minSdk = 28
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
-        ndk { abiFilters += listOf("arm64-v8a") }
-        externalNativeBuild {
-            cmake {
-                // Same flags as llama.cpp's Android example: CPU backends picked at runtime per phone.
-                arguments += listOf(
-                    "-DCMAKE_BUILD_TYPE=Release",
-                    "-DBUILD_SHARED_LIBS=ON",
-                    "-DLLAMA_BUILD_APP=OFF",
-                    "-DLLAMA_BUILD_COMMON=ON",
-                    "-DLLAMA_BUILD_TESTS=OFF",
-                    "-DLLAMA_BUILD_EXAMPLES=OFF",
-                    "-DLLAMA_BUILD_TOOLS=OFF",
-                    "-DLLAMA_BUILD_SERVER=OFF",
-                    "-DLLAMA_OPENSSL=OFF",
-                    "-DGGML_NATIVE=OFF",
-                    "-DGGML_BACKEND_DL=ON",
-                    "-DGGML_CPU_ALL_VARIANTS=ON",
-                    "-DGGML_LLAMAFILE=OFF",
-                )
-            }
-        }
-    }
-    externalNativeBuild {
-        cmake {
-            path("src/main/cpp/CMakeLists.txt")
-            version = "3.31.6"
-        }
+        versionCode = 3
+        versionName = "0.3.0"
+        ndk { abiFilters += listOf("arm64-v8a") } // ONNX Runtime ships per-CPU libraries; keep only 64-bit ARM phones
     }
     buildTypes {
         release {
@@ -54,7 +27,6 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     packaging {
-        jniLibs { useLegacyPackaging = true } // ggml loads its CPU backends from nativeLibraryDir
         resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
     }
 }

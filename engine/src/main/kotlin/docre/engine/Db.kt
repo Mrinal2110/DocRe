@@ -13,7 +13,7 @@ interface Db {
     fun close()
 }
 
-/** Opens SQLite database files. [readOnly] connections are used to run model-written SQL safely. */
+/** Opens SQLite database files. */
 fun interface DbFactory {
     fun open(path: String, readOnly: Boolean): Db
 }

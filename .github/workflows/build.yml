@@ -12,21 +12,14 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: true
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
-      - name: Install NDK and CMake
-        run: |
-          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-          yes | "$SDKM" --licenses > /dev/null || true
-          "$SDKM" --install "ndk;29.0.13113456" "cmake;3.31.6" > /dev/null
       - name: Engine tests
         run: ./gradlew :engine:test --console=plain
       - name: Build APK
@@ -44,3 +37,13 @@ jobs:
           gh release delete dev --yes --cleanup-tag || true
           gh release create dev DocRe.apk --prerelease --target "$GITHUB_SHA" \
             --title "Latest test build" --notes "Built from commit ${GITHUB_SHA::7}. Install on your phone to test."
+      - name: Publish pull-request builds as the "pr-test" build (one APK file to open on the phone)
+        if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp app/build/outputs/apk/release/app-release.apk DocRe-test.apk
+          gh release delete pr-test --yes --cleanup-tag || true
+          gh release create pr-test DocRe-test.apk --prerelease --target "${{ github.event.pull_request.head.sha }}" \
+            --title "Test build from pull request #${{ github.event.pull_request.number }}" \
+            --notes "Built from commit ${{ github.event.pull_request.head.sha }}. Install on your phone to test."

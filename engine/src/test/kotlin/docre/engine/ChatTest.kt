@@ -45,11 +45,10 @@ class ChatTest {
         He sells tea and biscuits. Ravi Kumar pays a rent of 12000 rupees a month.
     """.trimIndent()
 
-    private fun setup(answers: Map<String, String>, bookPassages: Int = Int.MAX_VALUE): Pair<Library, ChatAnswerer> {
+    private fun setup(answers: Map<String, String>, bookPages: Int = Library.BOOK_PAGES): Pair<Library, ChatAnswerer> {
         val words = Words()
         val chat = ChatAnswerer(ExtractiveReader(words, Pointer(words, answers)))
-        val lib = Library(File(tmp.root, "lib"), DbFactory { p, ro -> JdbcDb(p, ro) },
-            { error("no language model") }, null, null, null, bookPassages)
+        val lib = Library(File(tmp.root, "lib"), DbFactory { p, ro -> JdbcDb(p, ro) }, null, bookPages)
         val f = File(tmp.root, "shop.txt").apply { writeText(doc) }
         lib.ingest(lib.add(f), f)
         return lib to chat
@@ -65,7 +64,8 @@ class ChatTest {
         assertTrue(p.text, doc.contains(p.text))
         assertEquals("Ravi", p.text.substring(p.highlightStart, p.highlightEnd))
         assertEquals("shop.txt", p.docName)
-        assertTrue(p.location.isNotBlank())
+        assertEquals("Para 1", p.ref.label())
+        assertTrue(p.paragraph.contains(p.text))
         assertTrue(r.passages.size <= 3)
     }
 
@@ -76,7 +76,7 @@ class ChatTest {
         assertTrue(r.passages.isNotEmpty())
         assertTrue(r.passages.none { it.match == Match.DIRECT })
         assertEquals(ChatAnswerer.INTRO_RELATED, r.text)
-        assertTrue(r.wouldAskCloud)
+        assertTrue(r.notSure)
     }
 
     @Test fun nothingRelevantIsExactlyNotProvided() {
@@ -85,12 +85,14 @@ class ChatTest {
         assertEquals(ReplyKind.NOT_PROVIDED, r.kind)
         assertEquals("Not Provided in Docs", r.text)
         assertTrue(r.passages.isEmpty())
+        // The paragraph about the owner is offered as a place to look, without claiming it answers.
+        assertEquals("Para 1", r.pointers.single().ref.label())
         val none = lib.chat("What is the capital of France?", null, chat)
         assertEquals("Not Provided in Docs", none.text)
     }
 
     @Test fun longDocumentsGoToTheCloud() {
-        val (lib, chat) = setup(mapOf("owner" to "ravi"), bookPassages = 0)
+        val (lib, chat) = setup(mapOf("owner" to "ravi"), bookPages = 0)
         val r = lib.chat("Who is the owner of the shop?", null, chat)
         assertEquals(ReplyKind.NEEDS_CLOUD, r.kind)
         assertEquals(listOf("shop.txt"), r.cloudDocs)

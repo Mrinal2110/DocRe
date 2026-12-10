@@ -1,4 +1,4 @@
-package docre.app
+package docre.app.platform
 
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
