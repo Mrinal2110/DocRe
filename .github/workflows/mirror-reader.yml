@@ -1,0 +1,23 @@
+name: Mirror answer-finder model
+
+# Copies the answer-finder (deepset bert-base-uncased-squad2, CC-BY-4.0, int8 ONNX by onnx-community)
+# into this repo's "models" release, so machines that cannot reach Hugging Face (e.g. the test runner) can fetch it.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download and add to the models release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          b=https://huggingface.co/onnx-community/bert-base-uncased-squad2-ONNX/resolve/main
+          curl -fsSL -o bert-uncased-squad2-int8.onnx $b/onnx/model_int8.onnx
+          curl -fsSL -o bert-uncased-squad2-vocab.txt $b/vocab.txt
+          sha256sum bert-uncased-squad2-* | tee readers.sha256
+          gh release upload models --repo "$GITHUB_REPOSITORY" --clobber bert-uncased-squad2-* readers.sha256

@@ -1,0 +1,30 @@
+{"id": "ho-01", "question": "Who is the navigator of the Straw Hat Pirates?", "must": ["Nami"], "expected_status": "explicit"}
+{"id": "ho-02", "question": "What is Nami's dream?", "must": ["map of the world"], "expected_status": "explicit"}
+{"id": "ho-03", "question": "What is Usopp's role in the crew?", "must": ["sniper"], "expected_status": "explicit"}
+{"id": "ho-04", "question": "Who leads the Straw Hat crew?", "must": ["Luffy"], "expected_status": "explicit"}
+{"id": "ho-05", "question": "What does Luffy value above everything?", "must": ["freedom"], "expected_status": "explicit"}
+{"id": "ho-06", "question": "Who was Zoro's childhood friend?", "must": ["Kuina"], "expected_status": "explicit"}
+{"id": "ho-07", "question": "When did the One Piece manga begin publication?", "must": ["1997"], "expected_status": "explicit"}
+{"id": "ho-08", "question": "What do cows eat?", "must": ["grass"], "expected_status": "explicit"}
+{"id": "ho-09", "question": "What are groups of cows called?", "must": ["herds"], "expected_status": "explicit"}
+{"id": "ho-10", "question": "What is biogas used for?", "must": ["cooking|heating|electricity"], "expected_status": "explicit"}
+{"id": "ho-11", "question": "Which cattle breed is known for high milk production?", "must": ["Holstein"], "expected_status": "explicit"}
+{"id": "ho-12", "question": "Which seas does Luffy's journey take him through?", "must": ["East Blue|Grand Line|New World"], "expected_status": "explicit"}
+{"id": "ho-13", "question": "Who was executed at the start of the story?", "must": ["Roger"], "expected_status": "explicit"}
+{"id": "ho-14", "question": "What was Zoro before he joined the crew?", "must": ["pirate hunter"], "expected_status": "explicit"}
+{"id": "ho-15", "question": "Why does Sanji not use his hands to fight?", "must": ["cooking"], "expected_status": "explicit"}
+{"id": "ho-16", "question": "How much does a cow weigh?", "must": [], "expected_status": "not_found"}
+{"id": "ho-17", "question": "How old is Nami?", "must": [], "expected_status": "not_found"}
+{"id": "ho-18", "question": "Who is Sanji's father?", "must": [], "expected_status": "not_found"}
+{"id": "ho-19", "question": "How many stomachs does a horse have?", "must": [], "expected_status": "not_found"}
+{"id": "ho-20", "question": "When did the One Piece manga end?", "must": [], "expected_status": "not_found"}
+{"id": "ho-21", "question": "Who executed Gol D. Roger?", "must": [], "expected_status": "not_found"}
+{"id": "ho-22", "question": "What colour is Luffy's hat?", "must": [], "expected_status": "not_found"}
+{"id": "ho-23", "question": "What is the price of milk in India?", "must": [], "expected_status": "not_found"}
+{"id": "ho-24", "question": "Which country has the most cows?", "must": [], "expected_status": "not_found"}
+{"id": "ho-25", "question": "What is Usopp's bounty?", "must": [], "expected_status": "not_found"}
+{"id": "ho-26", "question": "Who is the eighth member of the Straw Hat crew?", "must": [], "expected_status": "not_found"}
+{"id": "ho-27", "question": "What is the name of Zoro's sword?", "must": [], "expected_status": "not_found"}
+{"id": "ho-28", "question": "How long is a cow's pregnancy?", "must": [], "expected_status": "not_found"}
+{"id": "ho-29", "question": "How many episodes does the One Piece anime have?", "must": [], "expected_status": "not_found"}
+{"id": "ho-30", "question": "What does a bull eat in winter?", "must": [], "expected_status": "not_found"}

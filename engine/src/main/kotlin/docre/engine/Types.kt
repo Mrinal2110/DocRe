@@ -1,45 +1,48 @@
 package docre.engine
 
-/** How an answer relates to the document. Shown to the user as a label on the answer card. */
-enum class Status(val label: String) {
-    FOUND("From the document"),
-    INFERRED("Inferred"),
-    PARTLY("Partly"),
-    NOT_FOUND("Not in the document"),
+/**
+ * Where a piece of text sits in its document, shown to the user as e.g. "Page 3 · Para 2",
+ * "Section “Fees” · Para 4" or "Sheet “Prices” · Row 12".
+ */
+data class Ref(val page: Int? = null, val section: String? = null, val num: Int, val unit: String = "Para") {
+    fun label(): String = listOfNotNull(
+        page?.let { "Page $it" },
+        section?.let { if (unit == "Row") "Sheet “$it”" else "Section “$it”" },
+        "$unit $num",
+    ).joinToString(" · ")
 }
 
-/** A verbatim piece of the document that backs an answer, with where it was found. */
-data class Quote(val text: String, val location: String)
+/** One paragraph (or table row) of a document, with where it came from. */
+data class TextBlock(val text: String, val ref: Ref)
 
-/** One answer for one document. Several documents give several cards, never merged. */
-data class AnswerCard(
-    val docName: String,
-    val status: Status,
-    val answer: String,
-    val quotes: List<Quote> = emptyList(),
-    /** For maths and inferences: how the result was produced (assumptions, the query run). */
-    val howWorkedOut: String? = null,
-    /** What could not be confirmed, or why nothing was found. */
-    val missing: String? = null,
-)
+/**
+ * A search passage: a few paragraphs joined by new lines (about 120 words). [parts] says where each
+ * paragraph starts in [text], so any sentence can be traced back to its page and paragraph.
+ */
+data class Chunk(val id: Long, val docId: Long, val text: String, val parts: List<Part>) {
+    data class Part(val start: Int, val ref: Ref)
 
-/** A block of plain text from a document, with a human-readable location such as "Page 3". */
-data class TextBlock(val text: String, val location: String)
+    private fun partIndex(offset: Int) = parts.indexOfLast { it.start <= offset }.coerceAtLeast(0)
 
-/** A table from a spreadsheet or CSV. Cells are raw strings; typing happens at ingest. */
-data class Table(val name: String, val headers: List<String>, val rows: List<List<String>>)
+    /** Page and paragraph of the character at [offset]. */
+    fun refAt(offset: Int): Ref = parts[partIndex(offset)].ref
 
-data class ParsedDoc(val blocks: List<TextBlock>, val tables: List<Table>)
+    /** The whole paragraph holding [offset], exactly as in the document. */
+    fun paragraphAt(offset: Int): String {
+        val i = partIndex(offset)
+        val end = parts.getOrNull(i + 1)?.start ?: text.length
+        return text.substring(parts[i].start, end).trim()
+    }
 
-/** Abstraction over the on-device language model (llama.cpp on Android, a fake in tests). */
-interface Llm {
-    /** Returns the model's reply. [grammar] is a GBNF grammar that constrains the output, or null. */
-    fun complete(system: String, user: String, grammar: String?, maxTokens: Int): String
-}
+    companion object {
+        /** Stored in the database as one line per paragraph: start, page, unit, number, section. */
+        fun encode(parts: List<Part>) = parts.joinToString("\n") { p ->
+            listOf(p.start, p.ref.page ?: "", p.ref.unit, p.ref.num, p.ref.section?.replace(Regex("\\s+"), " ") ?: "").joinToString("\t")
+        }
 
-/** Turns text into a normalised vector for meaning-based search (bge-small via llama.cpp on Android). */
-interface Embedder {
-    fun embed(text: String): FloatArray?
-    /** bge models expect this prefix on questions (not on passages). */
-    val queryPrefix: String get() = "Represent this sentence for searching relevant passages: "
+        fun decode(s: String): List<Part> = s.lines().filter { it.isNotBlank() }.map { line ->
+            val f = line.split("\t")
+            Part(f[0].toInt(), Ref(f[1].toIntOrNull(), f.getOrNull(4)?.ifBlank { null }, f[3].toInt(), f[2]))
+        }
+    }
 }

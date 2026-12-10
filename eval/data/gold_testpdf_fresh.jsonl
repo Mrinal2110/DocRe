@@ -1,0 +1,20 @@
+{"id": "fr-01", "question": "What weapon does Usopp use?", "must": ["slingshot"], "expected_status": "explicit"}
+{"id": "fr-02", "question": "How does Luffy get his rubber abilities?", "must": ["Devil Fruit"], "expected_status": "explicit"}
+{"id": "fr-03", "question": "What does Luffy value most?", "must": ["freedom"], "expected_status": "explicit"}
+{"id": "fr-04", "question": "What is the All Blue?", "must": ["sea"], "expected_status": "explicit"}
+{"id": "fr-05", "question": "What does Sanji believe about hunger?", "must": ["nobody should suffer"], "expected_status": "explicit"}
+{"id": "fr-06", "question": "Which dairy products are made from milk?", "must": ["butter|cheese|yogurt|ghee|paneer"], "expected_status": "explicit"}
+{"id": "fr-07", "question": "What gas do cows release during digestion?", "must": ["methane"], "expected_status": "explicit"}
+{"id": "fr-08", "question": "What were oxen traditionally used for?", "must": ["plough"], "expected_status": "explicit"}
+{"id": "fr-09", "question": "What do cows need to stay healthy?", "must": ["water|food|shelter|veterinary"], "expected_status": "explicit"}
+{"id": "fr-10", "question": "Who was Gol D. Roger?", "must": ["King of the Pirates"], "expected_status": "explicit"}
+{"id": "fr-11", "question": "What fighting power does Luffy develop besides his fruit ability?", "must": ["Haki"], "expected_status": "explicit"}
+{"id": "fr-12", "question": "Which international dairy breeds are mentioned?", "must": ["Holstein|Jersey|Brown Swiss"], "expected_status": "explicit"}
+{"id": "fr-13", "question": "Who is the archaeologist of the Straw Hat Pirates?", "must": [], "expected_status": "not_found"}
+{"id": "fr-14", "question": "What is the name of Usopp's hometown?", "must": [], "expected_status": "not_found"}
+{"id": "fr-15", "question": "When did the One Piece anime end?", "must": [], "expected_status": "not_found"}
+{"id": "fr-16", "question": "How much milk does a Jersey cow give each day?", "must": [], "expected_status": "not_found"}
+{"id": "fr-17", "question": "Who voices Luffy in the anime?", "must": [], "expected_status": "not_found"}
+{"id": "fr-18", "question": "How many teeth does a cow have?", "must": [], "expected_status": "not_found"}
+{"id": "fr-19", "question": "What is Nami's favourite food?", "must": [], "expected_status": "not_found"}
+{"id": "fr-20", "question": "Which Devil Fruit did Zoro eat?", "must": [], "expected_status": "not_found"}

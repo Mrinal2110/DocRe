@@ -1,4 +1,4 @@
-package docre.app
+package docre.app.platform
 
 import android.content.Context
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader

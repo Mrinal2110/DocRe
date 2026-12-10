@@ -1,9 +1,8 @@
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
-// Accuracy test runner: the real engine + the real llama.cpp bridge, on a desktop CPU.
+// Accuracy test runner: the real engine and answer-finder model on a desktop CPU. Run: ./gradlew :eval:chatEval
 plugins {
     id("org.jetbrains.kotlin.jvm")
-    application
 }
 
 java {
@@ -16,6 +15,16 @@ dependencies {
     implementation(project(":engine"))
     implementation("org.xerial:sqlite-jdbc:3.50.3.0")
     implementation("org.apache.pdfbox:pdfbox:2.0.32")
+    implementation("com.microsoft.onnxruntime:onnxruntime:1.22.0")
 }
 
-application { mainClass.set("docre.eval.MainKt") }
+
+tasks.register<JavaExec>("chatEval") {
+    group = "verification"
+    description = "Scores the chat answer layer part by part (needs the reader ONNX model and its vocab)."
+    classpath = sourceSets["main"].runtimeClasspath
+    mainClass.set("docre.eval.ChatEvalKt")
+    args((project.findProperty("chatArgs") as String? ?: "").split(" ").filter { it.isNotBlank() })
+    environment(System.getenv())
+    jvmArgs("-Xmx3g")
+}

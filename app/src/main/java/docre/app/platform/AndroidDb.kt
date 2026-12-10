@@ -1,4 +1,4 @@
-package docre.app
+package docre.app.platform
 
 import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
